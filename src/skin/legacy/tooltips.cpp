@@ -476,6 +476,22 @@ void Tooltips::addStandardTooltips() {
             << tr("Press again on a beat that already is a downbeat to remove "
                   "the downbeat from the track.");
 
+    add("show_phrases")
+            << tr("Show Phrases")
+            << tr("Shows or hides the phrases on the waveforms of all decks.")
+            << tr("A phrase marks one part of the arrangement, e.g. the intro, "
+                  "a buildup or the drop.");
+
+    add("edit_phrases")
+            << tr("Edit Phrases")
+            << tr("Switches the phrase edit mode on or off, for all decks.")
+            << tr("Double-click the waveform to place a phrase of 32 beats and "
+                  "choose its type.")
+            << tr("Drag the bar at the top of a phrase to move it, drag one of "
+                  "its ends to change its length.")
+            << tr("Right-click a phrase to change its type or delete it.")
+            << tr("With quantize enabled, phrases snap to the beats.");
+
     add("beats_translate_match_alignment")
             << tr("Adjust Beatgrid")
             << tr("Adjust beatgrid to match another playing deck.");

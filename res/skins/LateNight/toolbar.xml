@@ -118,6 +118,38 @@
         </Connection>
       </WidgetGroup><!-- GUI toggles with maximized library -->
 
+      <WidgetGroup>
+        <ObjectName>ToolbarSeparator</ObjectName>
+        <Size>12f,9min</Size>
+      </WidgetGroup>
+
+      <WidgetGroup><!-- Phrases: both switches apply to all decks -->
+        <ObjectName>ToolBarSection</ObjectName>
+        <SizePolicy>min,min</SizePolicy>
+        <Layout>horizontal</Layout>
+        <Children>
+
+          <Template src="skins:LateNight/controls/button_2state.xml">
+            <SetVariable name="TooltipId">show_phrases</SetVariable>
+            <SetVariable name="ObjectName">GuiToggleButton</SetVariable>
+            <SetVariable name="Size">62f,20f</SetVariable>
+            <SetVariable name="state_0_text">PHRASES</SetVariable>
+            <SetVariable name="state_1_text">PHRASES</SetVariable>
+            <SetVariable name="ConfigKey">[Skin],show_phrases</SetVariable>
+          </Template>
+
+          <Template src="skins:LateNight/controls/button_2state.xml">
+            <SetVariable name="TooltipId">edit_phrases</SetVariable>
+            <SetVariable name="ObjectName">GuiToggleButton</SetVariable>
+            <SetVariable name="Size">40f,20f</SetVariable>
+            <SetVariable name="state_0_text">EDIT</SetVariable>
+            <SetVariable name="state_1_text">EDIT</SetVariable>
+            <SetVariable name="ConfigKey">[Skin],edit_phrases</SetVariable>
+          </Template>
+
+        </Children>
+      </WidgetGroup><!-- Phrases -->
+
       <WidgetGroup><Size>me,min</Size></WidgetGroup>
 
       <!-- Bar position of every deck that has a downbeat, centred in the
