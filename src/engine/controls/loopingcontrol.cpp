@@ -10,6 +10,7 @@
 #include "engine/enginebuffer.h"
 #include "moc_loopingcontrol.cpp"
 #include "preferences/usersettings.h"
+#include "track/phrase.h"
 #include "track/track.h"
 #include "util/compatibility/qatomic.h"
 #include "util/make_const_iterator.h"
@@ -146,6 +147,11 @@ LoopingControl::LoopingControl(const QString& group,
     m_pCOBeatLoopActivate = new ControlPushButton(ConfigKey(group, "beatloop_activate"));
     connect(m_pCOBeatLoopActivate, &ControlObject::valueChanged,
             this, &LoopingControl::slotBeatLoopToggle);
+    m_pCOPhraseLoop = new ControlPushButton(ConfigKey(group, "phrase_loop"));
+    connect(m_pCOPhraseLoop,
+            &ControlObject::valueChanged,
+            this,
+            &LoopingControl::slotPhraseLoopToggle);
     m_pCOBeatLoopRollActivate = new ControlPushButton(ConfigKey(group, "beatlooproll_activate"));
     connect(m_pCOBeatLoopRollActivate, &ControlObject::valueChanged,
             this, &LoopingControl::slotBeatLoopRollActivate);
@@ -273,6 +279,7 @@ LoopingControl::~LoopingControl() {
     delete m_pCOBeatLoopSize;
     delete m_pCOLoopAnchor;
     delete m_pCOBeatLoopActivate;
+    delete m_pCOPhraseLoop;
     delete m_pCOBeatLoopRollActivate;
 
     delete m_pCOBeatJump;
@@ -1703,6 +1710,32 @@ void LoopingControl::slotBeatLoopToggle(double pressed) {
             slotBeatLoop(m_pCOBeatLoopSize->get());
         }
     }
+}
+
+void LoopingControl::slotPhraseLoopToggle(double pressed) {
+    if (pressed <= 0 || !m_pTrack) {
+        return;
+    }
+    if (m_bLoopingEnabled) {
+        // Same as beatloop_activate: a second press leaves the loop, whatever
+        // kind of loop it is.
+        setLoopingEnabled(false);
+        return;
+    }
+    const FrameInfo info = frameInfo();
+    // The play position can lie in the padded silence behind the track end.
+    const mixxx::audio::FramePos position =
+            math_min(info.currentPosition, info.trackEndPosition);
+    const PhrasePointer pPhrase = mixxx::PhraseLayout::phraseAt(
+            m_pTrack->getPhrases(), position);
+    if (!pPhrase) {
+        // Between two phrases, or the track has none: nothing to loop.
+        return;
+    }
+    // The phrase is taken as it is. Its ends were quantized when it was
+    // placed, if the user wanted that; quantizing again here could cut a
+    // deliberately odd phrase short.
+    setLoop(pPhrase->getStartPosition(), pPhrase->getEndPosition(), true);
 }
 
 void LoopingControl::slotBeatLoopRollActivate(double pressed) {

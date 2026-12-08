@@ -292,6 +292,13 @@ Phrase hat ihren eigenen Anfang und ihre eigene Länge, es gibt kein Raster.
   - Bei eingeschaltetem Quantize rasten Anfang und Ende auf Beats ein.
   - Bei ausgeschaltetem Editiermodus verhält sich die Waveform wie vorher, der
     Doppelklick legt dann wieder eine ETA Note an.
+- **Phrase loopen:** Control `phrase_loop` pro Deck (`LoopingControl`). Ein
+  Druck setzt die Phrase unter dem Abspielmarker als Loop, exakt in ihren
+  gespeicherten Grenzen und egal wie lang sie ist; ein zweiter Druck verlässt
+  den Loop — wie bei `beatloop_activate` jeden gerade aktiven, nicht nur einen
+  Phrasen-Loop. In einer Lücke oder ohne Phrasen passiert nichts. Vorbild ist
+  djays Loop-Länge „Phrase". Gedacht für Shift + Loop-Encoder-Druck am
+  Inpulse 500 (dort lag bisher `beatloop_4_activate`).
 - **Keine Überlappung, Lücken erlaubt.** Die Regeln stehen als reine Funktionen
   in `mixxx::PhraseLayout` (`src/track/phrase.h`) und sind in
   `src/test/phrase_test.cpp` getestet: Eine Phrase stoppt beim Verschieben und

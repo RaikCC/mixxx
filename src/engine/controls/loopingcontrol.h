@@ -130,6 +130,9 @@ class LoopingControl : public EngineControl {
                     LoopingControl::LoopAnchorPoint::None);
     void slotBeatLoopSizeChangeRequest(double beats);
     void slotBeatLoopToggle(double pressed);
+    // Loops the phrase (src/track/phrase.h) at the play position, or leaves
+    // the active loop.
+    void slotPhraseLoopToggle(double pressed);
     void slotBeatLoopRollActivate(double pressed);
     void slotBeatLoopActivate(BeatLoopingControl* pBeatLoopControl,
             LoopingControl::LoopAnchorPoint forcedAnchor =
@@ -203,6 +206,7 @@ class LoopingControl : public EngineControl {
             double beats) const;
 
     ControlPushButton* m_pCOBeatLoopActivate;
+    ControlPushButton* m_pCOPhraseLoop;
     ControlPushButton* m_pCOBeatLoopRollActivate;
     ControlObject* m_pCOLoopStartPosition;
     ControlObject* m_pCOLoopEndPosition;

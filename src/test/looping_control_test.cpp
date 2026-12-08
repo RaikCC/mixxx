@@ -10,6 +10,7 @@
 #include "engine/controls/loopingcontrol.h"
 #include "mixxxtest.h"
 #include "test/mockedenginebackendtest.h"
+#include "track/phrase.h"
 
 namespace {
 
@@ -1328,4 +1329,61 @@ TEST_F(LoopingControlTest, LoopBeatloopReverse) {
         EXPECT_FALSE(isLoopEnabled());
         EXPECT_EQ(0.0, m_pSlipEnabled->get());
     }
+}
+
+// phrase_loop loops the phrase at the play position (src/track/phrase.h),
+// however long it is, and a second press leaves the loop again.
+TEST_F(LoopingControlTest, PhraseLoop_LoopsThePhraseAtThePlayPosition) {
+    m_pTrack1->trySetBpm(120.0);
+    auto phraseLoop = PollingControlProxy(m_sGroup1, "phrase_loop");
+
+    // Two phrases with a gap in between; the second has an odd length.
+    const auto start1 = mixxx::audio::FramePos{100000};
+    const auto end1 = mixxx::audio::FramePos{500000};
+    const auto start2 = mixxx::audio::FramePos{800000};
+    const auto end2 = mixxx::audio::FramePos{1234567};
+    m_pTrack1->setPhrases({PhrasePointer(new Phrase(mixxx::PhraseType::Buildup, start1, end1)),
+            PhrasePointer(new Phrase(mixxx::PhraseType::Drop, start2, end2))});
+
+    // In front of the first phrase: nothing happens.
+    setCurrentPosition(mixxx::audio::FramePos{50000});
+    phraseLoop.set(1.0);
+    phraseLoop.set(0.0);
+    EXPECT_FALSE(isLoopEnabled());
+
+    // Inside the first phrase.
+    setCurrentPosition(mixxx::audio::FramePos{300000});
+    phraseLoop.set(1.0);
+    phraseLoop.set(0.0);
+    EXPECT_TRUE(isLoopEnabled());
+    EXPECT_NEAR(start1.toEngineSamplePos(), m_pLoopStartPoint->get(), kLoopPositionMaxAbsError);
+    EXPECT_NEAR(end1.toEngineSamplePos(), m_pLoopEndPoint->get(), kLoopPositionMaxAbsError);
+
+    // A second press leaves the loop.
+    phraseLoop.set(1.0);
+    phraseLoop.set(0.0);
+    EXPECT_FALSE(isLoopEnabled());
+
+    // In the gap between the phrases: nothing happens.
+    setCurrentPosition(mixxx::audio::FramePos{650000});
+    phraseLoop.set(1.0);
+    phraseLoop.set(0.0);
+    EXPECT_FALSE(isLoopEnabled());
+
+    // Inside the second phrase: its exact, odd range is looped.
+    setCurrentPosition(mixxx::audio::FramePos{900000});
+    phraseLoop.set(1.0);
+    phraseLoop.set(0.0);
+    EXPECT_TRUE(isLoopEnabled());
+    EXPECT_NEAR(start2.toEngineSamplePos(), m_pLoopStartPoint->get(), kLoopPositionMaxAbsError);
+    EXPECT_NEAR(end2.toEngineSamplePos(), m_pLoopEndPoint->get(), kLoopPositionMaxAbsError);
+}
+
+TEST_F(LoopingControlTest, PhraseLoop_WithoutPhrasesDoesNothing) {
+    m_pTrack1->trySetBpm(120.0);
+    auto phraseLoop = PollingControlProxy(m_sGroup1, "phrase_loop");
+    setCurrentPosition(mixxx::audio::FramePos{300000});
+    phraseLoop.set(1.0);
+    phraseLoop.set(0.0);
+    EXPECT_FALSE(isLoopEnabled());
 }
