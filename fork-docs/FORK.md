@@ -121,6 +121,24 @@ jedem Sprung) → unter Budget.
   vorgewärmter Tausch-Stretcher); Stem-Laden auf ein Deck kann einen Burst
   werfen (Stretcher-Neuallokation in `onSignalChanged()` läuft noch im
   Callback — offener Fix-Kandidat).
+- **Offene Race, gefunden 2026-12-08 per Coredump (Debug-Build):** Zwei
+  Stem-Decks, die beim Start gleichzeitig geladen werden, laufen parallel
+  durch `EngineDeck::processStem()` in dieselbe `EngineEffectChain`. Deren
+  `ChannelHandleMap` wächst beim ersten Zugriff eines Kanals
+  (`maybeExpand()` → `QVarLengthArray::resize`), und das ist nicht für zwei
+  Threads gemacht: fataler Assert `data()` in `qvarlengtharray.h`. Im
+  Release-Build ohne Assert, dort schreiben dann zwei Threads ungeschützt in
+  dieselbe Liste. Trat in einem von vier Starts der Test-Instanz auf. Nicht
+  behoben; naheliegend wäre, die Maps beim Registrieren der Kanäle auf volle
+  Größe zu bringen statt im Callback.
+- **Verdacht aus derselben Ursache, nur aus dem Code gelesen (2026-12-08):**
+  Jede `EngineEffectChain` hat einen einzigen Satz Zwischenpuffer
+  (`m_buffer1`, `m_buffer2`, `m_effectsDelay`). Ist dieselbe Effekt-Unit auf
+  einem Stem von Deck 1 und einem Stem von Deck 2 aktiv, schreiben beide
+  Deck-Threads gleichzeitig hinein — zu erwarten wären Knackser oder
+  Übersprechen. Nicht gehört, nicht gemessen; Raik stellt es bewusst zurück.
+  Diagnose: `parallel_decks 0`. Besprochener Fix: Stem-Effekte pro Deck
+  nacheinander rechnen, das Stretching parallel lassen.
 
 ### Engine: Kohärentes Stem-Stretching (2026-08-11)
 
@@ -299,6 +317,41 @@ Phrase hat ihren eigenen Anfang und ihre eigene Länge, es gibt kein Raster.
   Phrasen-Loop. In einer Lücke oder ohne Phrasen passiert nichts. Vorbild ist
   djays Loop-Länge „Phrase". Gedacht für Shift + Loop-Encoder-Druck am
   Inpulse 500 (dort lag bisher `beatloop_4_activate`).
+- **Pre-Align:** Control `phrase_prealign` pro Deck (`PhraseControl`), Vorbild
+  djays gleichnamige Funktion. Man setzt es auf eine Engine-Sample-Position
+  innerhalb einer Phrase; das Deck springt dann so, dass diese Phrase in dem
+  Moment beginnt, in dem auf dem anderen Deck die Phrase wechselt (Ende der
+  laufenden oder Anfang der nächsten). In der Oberfläche: **Strg + Klick auf
+  eine Phrase**, in der scrollenden Waveform und in der Mini-Waveform, mit
+  oder ohne Editiermodus.
+  - Gemessen wird **in Zeit**, nicht in Beats: Das andere Deck braucht bei
+    seinem aktuellen Tempo eine bestimmte Zahl Sekunden bis zum Wechsel, und
+    dieses Deck steht danach so viele Sekunden vor seiner Phrase, bei seinem
+    eigenen Tempo (`phrasePreAlignPosition` in `src/track/phrase.h`, Tempo =
+    Samplerate × `rate_ratio`). Damit treffen die beiden Stellen auch bei
+    **unterschiedlichem Tempo** zusammen — das ist der Zweck: in einen Drop
+    wechseln, ohne die Tracks anzugleichen. Die erste Fassung zählte Beats;
+    das trifft nur bei gleichem Tempo und liefert dort dasselbe Ergebnis wie
+    die Zeitrechnung, hat also keinen eigenen Vorteil. Raik hat das am
+    2026-12-08 zu Recht beanstandet. Ändert man nach dem Pre-Align das Tempo
+    eines Decks, stimmt die Ausrichtung nicht mehr; dann noch einmal auslösen.
+  - „Das andere Deck" ist das, dem auch ein Druck auf Sync folgen würde
+    (`pickSyncTarget()`): Sync-Leader, sonst das erste spielende Deck, sonst
+    das erste stehende mit BPM.
+  - **Spielt das andere Deck und dieses nicht, startet dieses mit.** Gegen
+    ein laufendes Deck ausrichten hält nur, solange beide laufen. Stehen beide,
+    wird nur gesprungen.
+  - Die Rechnung läuft im Thread, der das Control setzt, nicht im Callback.
+    Das ist trotzdem samplegenau: `getExactPlayPos()` des anderen Decks ist
+    die Position, mit der dessen nächster Puffer beginnt, und der eigene Seek
+    greift am Anfang desselben Puffers. Nur wenn zwischen Lesen und Seek ein
+    Callback fällt, ist man einen Puffer daneben.
+  - Der Sprung ist ein gewöhnlicher Seek (`seekAbs`): Mit Quantize und
+    laufendem Deck hält Mixxx dabei wie immer die Beat-Phase zum anderen Deck.
+  - Liegt die Phrase näher am Track-Anfang als der Abstand, landet das Deck
+    vor dem Track-Anfang und läuft von dort hinein. Hat das andere Deck keinen
+    Wechsel mehr vor sich (keine Phrasen, oder hinter der letzten), passiert
+    nichts.
 - **Keine Überlappung, Lücken erlaubt.** Die Regeln stehen als reine Funktionen
   in `mixxx::PhraseLayout` (`src/track/phrase.h`) und sind in
   `src/test/phrase_test.cpp` getestet: Eine Phrase stoppt beim Verschieben und
@@ -338,12 +391,15 @@ Phrase hat ihren eigenen Anfang und ihre eigene Länge, es gibt kein Raster.
   Outro teilen sich dort wie hier ein Blau.
 - **Dateien:** neu `src/track/phrase.{h,cpp}`,
   `src/library/dao/phrasesdao.{h,cpp}`, `src/waveform/phrasestyle.h`,
+  `src/engine/controls/phrasecontrol.{h,cpp}`, `src/test/phrasecontrol_test.cpp`,
   `src/waveform/renderers/allshader/waveformrenderphrases.{h,cpp}`,
   `src/test/phrase_test.cpp`; geändert `res/schema.xml`,
   `src/database/mixxxdb.cpp`, `src/track/track.{h,cpp}`,
   `src/library/dao/trackdao.{h,cpp}` (ctor nimmt zusätzlich `PhrasesDAO&`),
   `src/library/trackcollection.{h,cpp}`,
   `src/library/scanner/libraryscanner.{h,cpp}`, `src/skin/skincontrols.{h,cpp}`,
+  `src/engine/controls/loopingcontrol.{h,cpp}`, `src/engine/enginebuffer.cpp`,
+  `src/test/looping_control_test.cpp`,
   `src/skin/legacy/tooltips.cpp`, `src/widget/wwaveformviewer.{h,cpp}`,
   `src/widget/woverview.{h,cpp}`,
   `src/waveform/widgets/allshader/waveformwidget.{h,cpp}`,
@@ -533,7 +589,8 @@ braucht nichts davon und wurde am 2026-09-18 erprobt:
    ```
 
 6. **Beenden mit Ctrl+Q:** Mixxx schreibt dabei die DB sauber, das virtuelle KWin
-   endet mit ihm. Danach lassen sich die Ergebnisse in der DB-Kopie prüfen.
+   endet mit ihm. Spielt noch ein Deck, fragt Mixxx vorher nach und bleibt
+   offen — erst alle Decks stoppen, oder den Prozess per `kill` beenden. Danach lassen sich die Ergebnisse in der DB-Kopie prüfen.
 
 Das ersetzt Raiks eigene Sichtprüfung nicht (siehe `CLAUDE.md`), fängt aber grobe
 Fehler ab, bevor er sie zu sehen bekommt.
