@@ -1453,6 +1453,60 @@ void Track::setNotesMarkDirtyAndUnlock(
     emit notesUpdated();
 }
 
+void Track::slotPhraseUpdated() {
+    markDirty();
+    emit phrasesUpdated();
+}
+
+void Track::setPhrases(const QList<PhrasePointer>& phrases) {
+    // While this method could be called from any thread,
+    // associated Phrase objects should always live on the
+    // same thread as their host, namely this->thread().
+    for (const auto& pPhrase : phrases) {
+        pPhrase->moveToThread(thread());
+    }
+    auto locked = lockMutex(&m_qMutex);
+    setPhrasesMarkDirtyAndUnlock(
+            &locked,
+            phrases);
+}
+
+bool Track::setPhrasesWhileLocked(const QList<PhrasePointer>& phrases) {
+    if (m_phrases.isEmpty() && phrases.isEmpty()) {
+        // Nothing to do
+        return false;
+    }
+    // disconnect existing phrases
+    for (const auto& pPhrase : std::as_const(m_phrases)) {
+        disconnect(pPhrase.get(), nullptr, this, nullptr);
+    }
+
+    m_phrases = phrases;
+    // connect new phrases
+    for (const auto& pPhrase : std::as_const(m_phrases)) {
+        DEBUG_ASSERT(pPhrase->thread() == thread());
+        connect(pPhrase.get(),
+                &Phrase::updated,
+                this,
+                &Track::slotPhraseUpdated);
+    }
+    return true;
+}
+
+void Track::setPhrasesMarkDirtyAndUnlock(
+        QT_RECURSIVE_MUTEX_LOCKER* pLock,
+        const QList<PhrasePointer>& phrases) {
+    DEBUG_ASSERT(pLock);
+
+    if (!setPhrasesWhileLocked(phrases)) {
+        pLock->unlock();
+        return;
+    }
+
+    markDirtyAndUnlock(pLock);
+    emit phrasesUpdated();
+}
+
 bool Track::importPendingCueInfosWhileLocked() {
     if (!m_pCueInfoImporterPending) {
         // Nothing to do here

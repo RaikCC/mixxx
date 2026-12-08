@@ -15,6 +15,7 @@
 #include "library/dao/analysisdao.h"
 #include "library/dao/cuedao.h"
 #include "library/dao/notesdao.h"
+#include "library/dao/phrasesdao.h"
 #include "library/dao/libraryhashdao.h"
 #include "library/dao/playlistdao.h"
 #include "library/dao/trackschema.h"
@@ -91,12 +92,14 @@ QSet<QString> collectTrackLocations(FwdSqlQuery& query) {
 
 TrackDAO::TrackDAO(CueDAO& cueDao,
                    NotesDAO& notesDao,
+                   PhrasesDAO& phrasesDao,
                    PlaylistDAO& playlistDao,
                    AnalysisDao& analysisDao,
                    LibraryHashDAO& libraryHashDao,
                    UserSettingsPointer pConfig)
         : m_cueDao(cueDao),
           m_notesDao(notesDao),
+          m_phrasesDao(phrasesDao),
           m_playlistDao(playlistDao),
           m_analysisDao(analysisDao),
           m_libraryHashDao(libraryHashDao),
@@ -868,6 +871,9 @@ TrackId TrackDAO::addTracksAddTrack(const TrackPointer& pTrack, bool unremove) {
         m_notesDao.saveTrackNotes(
                 trackId,
                 pTrack->getNotes());
+        m_phrasesDao.saveTrackPhrases(
+                trackId,
+                pTrack->getPhrases());
 
         DEBUG_ASSERT(!m_tracksAddedSet.contains(trackId));
         m_tracksAddedSet.insert(trackId);
@@ -1585,6 +1591,8 @@ TrackPointer TrackDAO::getTrackById(TrackId trackId) const {
     pTrack->setCuePoints(m_cueDao.getCuesForTrack(trackId));
     // Populate the track's ETA notes from the track_notes table.
     pTrack->setNotes(m_notesDao.getNotesForTrack(trackId));
+    // Populate the track's phrases from the track_phrases table.
+    pTrack->setPhrases(m_phrasesDao.getPhrasesForTrack(trackId));
     pTrack->markClean();
 
     // Synchronize the track's metadata with the corresponding source
@@ -1786,6 +1794,8 @@ bool TrackDAO::updateTrack(const Track& track) const {
             trackId, track.getCuePoints());
     m_notesDao.saveTrackNotes(
             trackId, track.getNotes());
+    m_phrasesDao.saveTrackPhrases(
+            trackId, track.getPhrases());
     transaction.commit();
 
     // kLogger.debug() << "Update track in database took: " <<

@@ -17,6 +17,7 @@ class PlaylistDAO;
 class AnalysisDao;
 class CueDAO;
 class NotesDAO;
+class PhrasesDAO;
 class LibraryHashDAO;
 
 namespace mixxx {
@@ -41,6 +42,7 @@ class TrackDAO : public QObject, public virtual DAO, public virtual GlobalTrackC
     TrackDAO(
             CueDAO& cueDao,
             NotesDAO& notesDao,
+            PhrasesDAO& phrasesDao,
             PlaylistDAO& playlistDao,
             AnalysisDao& analysisDao,
             LibraryHashDAO& libraryHashDao,
@@ -204,6 +206,7 @@ class TrackDAO : public QObject, public virtual DAO, public virtual GlobalTrackC
 
     CueDAO& m_cueDao;
     NotesDAO& m_notesDao;
+    PhrasesDAO& m_phrasesDao;
     PlaylistDAO& m_playlistDao;
     AnalysisDao& m_analysisDao;
     LibraryHashDAO& m_libraryHashDao;

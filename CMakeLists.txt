@@ -1352,6 +1352,7 @@ add_library(
   src/library/dao/autodjcratesdao.cpp
   src/library/dao/cuedao.cpp
   src/library/dao/notesdao.cpp
+  src/library/dao/phrasesdao.cpp
   src/library/dao/directorydao.cpp
   src/library/dao/libraryhashdao.cpp
   src/library/dao/playlistdao.cpp
@@ -1555,6 +1556,7 @@ add_library(
   src/track/bpm.cpp
   src/track/cue.cpp
   src/track/note.cpp
+  src/track/phrase.cpp
   src/track/cueinfo.cpp
   src/track/cueinfoimporter.cpp
   src/track/downbeat.cpp
@@ -2807,6 +2809,7 @@ if(BUILD_TESTING)
     src/test/tableview_test.cpp
     src/test/taglibtest.cpp
     src/test/trackdao_test.cpp
+    src/test/phrase_test.cpp
     src/test/trackexport_test.cpp
     src/test/trackmetadata_test.cpp
     src/test/trackmetadataexport_test.cpp

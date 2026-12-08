@@ -1,0 +1,230 @@
+#pragma once
+
+#include <QList>
+#include <QMutex>
+#include <QObject>
+#include <QString>
+#include <memory>
+
+#include "audio/frame.h"
+#include "track/beats.h"
+#include "util/db/dbid.h"
+
+namespace mixxx {
+
+/// The role a phrase plays in the arrangement of a track. The set, the names
+/// and the default colours follow the 14 section types of djay Pro 6
+/// ("TrackSense").
+///
+/// The numeric values are stored in the database (`track_phrases.type`), so
+/// they must never be renumbered. Append new types at the end.
+enum class PhraseType {
+    Intro = 0,
+    Outro = 1,
+    Verse = 2,
+    PreChorus = 3,
+    Chorus = 4,
+    PostChorus = 5,
+    Bridge = 6,
+    Break = 7,
+    Instrumental = 8,
+    Groove = 9,
+    Breakdown = 10,
+    Buildup = 11,
+    Drop = 12,
+    Trim = 13,
+};
+
+constexpr int kNumPhraseTypes = 14;
+
+/// How a phrase came into existence. Only `Manual` is produced so far; the
+/// value is stored so a later automatic analysis can tell its own phrases
+/// from the ones the user placed or corrected by hand.
+enum class PhraseSource {
+    Manual = 0,
+    Analyzed = 1,
+};
+
+/// Length of a newly placed phrase, in beats.
+constexpr int kDefaultPhraseBeats = 32;
+
+/// All phrase types in the order they are offered in menus (= djay's order).
+const QList<PhraseType>& allPhraseTypes();
+
+/// Maps a stored integer back to a type. Unknown values (e.g. written by a
+/// newer version) fall back to `Intro` and set `*pOk` to false.
+PhraseType phraseTypeFromInt(int value, bool* pOk = nullptr);
+
+/// The full name shown on the waveform and in menus, e.g. "Pre-Chorus".
+/// Deliberately not translated: these are the terms DJs use, and they match
+/// djay.
+QString phraseTypeName(PhraseType type);
+
+/// A short form for places that are too narrow for the full name, e.g. "PRE".
+QString phraseTypeShortName(PhraseType type);
+
+/// The colour of a phrase type as 0xRRGGBB.
+unsigned int phraseTypeRgb(PhraseType type);
+
+/// The length of the range in beats according to the beatgrid. Not rounded:
+/// a phrase that was placed without quantization can cover a fraction of a
+/// beat. Returns 0 if there is no beatgrid or the range is empty.
+double phraseLengthInBeats(const BeatsPointer& pBeats,
+        audio::FramePos startPosition,
+        audio::FramePos endPosition);
+
+/// The end position of a new phrase that starts at `startPosition`:
+/// `kDefaultPhraseBeats` beats later, or, without a beatgrid,
+/// `fallbackLengthFrames` later.
+audio::FramePos phraseDefaultEnd(const BeatsPointer& pBeats,
+        audio::FramePos startPosition,
+        audio::FrameDiff_t fallbackLengthFrames);
+
+} // namespace mixxx
+
+/// A typed, coloured range of a track that marks one part of its arrangement
+/// (intro, buildup, drop, ...). Phrases are placed by hand on the waveform.
+///
+/// Unlike the rejected phrase grid (one anchor plus a fixed 32 beat period,
+/// see fork-docs/FORK.md, decision 9) every phrase carries its own start and
+/// its own length, so inserted bars and odd lengths are no problem.
+///
+/// A phrase covers the half-open range [start, end). Phrases of one track
+/// never overlap, gaps are allowed; see mixxx::PhraseLayout.
+class Phrase : public QObject {
+    Q_OBJECT
+
+  public:
+    Phrase() = delete;
+
+    /// Load an existing phrase from the database.
+    Phrase(
+            DbId id,
+            mixxx::PhraseType type,
+            mixxx::audio::FramePos startPosition,
+            mixxx::audio::FramePos endPosition,
+            mixxx::PhraseSource source);
+
+    /// Initialize a new phrase that has not been saved yet.
+    Phrase(
+            mixxx::PhraseType type,
+            mixxx::audio::FramePos startPosition,
+            mixxx::audio::FramePos endPosition,
+            mixxx::PhraseSource source = mixxx::PhraseSource::Manual);
+
+    ~Phrase() override = default;
+
+    bool isDirty() const;
+    DbId getId() const;
+
+    mixxx::PhraseType getType() const;
+    void setType(mixxx::PhraseType type);
+
+    mixxx::audio::FramePos getStartPosition() const;
+    mixxx::audio::FramePos getEndPosition() const;
+    /// Sets both ends at once, so moving a phrase is a single update.
+    /// Ignored unless both positions are valid and `start < end`.
+    void setRange(mixxx::audio::FramePos startPosition,
+            mixxx::audio::FramePos endPosition);
+
+    mixxx::PhraseSource getSource() const;
+
+  signals:
+    void updated();
+
+  private:
+    void setDirty(bool dirty);
+    void setId(DbId id);
+
+    mutable QMutex m_mutex;
+
+    bool m_bDirty;
+    DbId m_dbId;
+    mixxx::PhraseType m_type;
+    mixxx::audio::FramePos m_startPosition;
+    mixxx::audio::FramePos m_endPosition;
+    mixxx::PhraseSource m_source;
+
+    friend class Track;
+    friend class PhrasesDAO;
+};
+
+class PhrasePointer : public std::shared_ptr<Phrase> {
+  public:
+    PhrasePointer() = default;
+    explicit PhrasePointer(Phrase* pPhrase)
+            : std::shared_ptr<Phrase>(pPhrase, deleteLater) {
+    }
+
+  private:
+    static void deleteLater(Phrase* pPhrase);
+};
+
+namespace mixxx {
+
+/// The rules that keep the phrases of one track free of overlaps while they
+/// are placed, moved and resized. Pure functions over frame positions, so
+/// they can be tested without a waveform.
+///
+/// All functions take the phrase being edited as `pIgnore`, so it does not
+/// collide with itself. Pass nullptr when placing a new phrase.
+namespace PhraseLayout {
+
+struct Range {
+    audio::FramePos start;
+    audio::FramePos end;
+
+    bool isValid() const {
+        return start.isValid() && end.isValid() && start < end;
+    }
+};
+
+/// Returns the phrase that covers `position`, or null.
+PhrasePointer phraseAt(const QList<PhrasePointer>& phrases,
+        audio::FramePos position);
+
+/// The free space around `range`: from the end of the closest phrase in front
+/// of it to the start of the closest phrase behind it, limited to
+/// [0, trackEnd]. `range` itself has to be free, i.e. it must not overlap any
+/// phrase other than `pIgnore`; otherwise the result is invalid.
+Range freeSpaceAround(const QList<PhrasePointer>& phrases,
+        const Phrase* pIgnore,
+        Range range,
+        audio::FramePos trackEnd);
+
+/// The range of a new phrase at `startPosition`: `desiredEnd` shortened to the
+/// next phrase or the end of the track. Invalid if `startPosition` lies inside
+/// a phrase or less than `minLengthFrames` are free.
+Range placeNew(const QList<PhrasePointer>& phrases,
+        audio::FramePos startPosition,
+        audio::FramePos desiredEnd,
+        audio::FramePos trackEnd,
+        audio::FrameDiff_t minLengthFrames);
+
+/// Moves `phrase` so that it starts at `desiredStart`, keeping its length.
+/// The phrase stops at its neighbours and at the ends of the track; it never
+/// jumps over another phrase.
+Range move(const QList<PhrasePointer>& phrases,
+        const Phrase& phrase,
+        audio::FramePos desiredStart,
+        audio::FramePos trackEnd);
+
+/// Moves the start of `phrase` to `desiredStart`. The end stays; the start
+/// stops at the previous phrase and keeps at least `minLengthFrames`.
+Range resizeStart(const QList<PhrasePointer>& phrases,
+        const Phrase& phrase,
+        audio::FramePos desiredStart,
+        audio::FramePos trackEnd,
+        audio::FrameDiff_t minLengthFrames);
+
+/// Moves the end of `phrase` to `desiredEnd`. The start stays; the end stops
+/// at the next phrase and keeps at least `minLengthFrames`.
+Range resizeEnd(const QList<PhrasePointer>& phrases,
+        const Phrase& phrase,
+        audio::FramePos desiredEnd,
+        audio::FramePos trackEnd,
+        audio::FrameDiff_t minLengthFrames);
+
+} // namespace PhraseLayout
+
+} // namespace mixxx

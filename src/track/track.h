@@ -12,6 +12,7 @@
 #include "track/cue.h"
 #include "track/cueinfoimporter.h"
 #include "track/note.h"
+#include "track/phrase.h"
 #ifdef __STEM__
 #include "track/steminfo.h"
 #include "track/steminfoimporter.h"
@@ -370,6 +371,15 @@ class Track : public QObject {
     }
     void setNotes(const QList<NotePointer>& notes);
 
+    // Calls for managing the track's phrases (typed, coloured ranges that mark
+    // the parts of the arrangement; see src/track/phrase.h).
+    QList<PhrasePointer> getPhrases() const {
+        const QMutexLocker lock(&m_qMutex);
+        // lock thread-unsafe copy constructors of QList
+        return m_phrases;
+    }
+    void setPhrases(const QList<PhrasePointer>& phrases);
+
 #ifdef __STEM__
     QList<StemInfo> getStemInfo() const {
         const QMutexLocker lock(&m_qMutex);
@@ -516,6 +526,7 @@ class Track : public QObject {
     void ratingUpdated(int rating);
     void cuesUpdated();
     void notesUpdated();
+    void phrasesUpdated();
     void downbeatPositionChanged();
 #ifdef __STEM__
     void stemsUpdated();
@@ -530,6 +541,7 @@ class Track : public QObject {
   private slots:
     void slotCueUpdated();
     void slotNoteUpdated();
+    void slotPhraseUpdated();
 
   private:
     /// Set a unique identifier for the track.
@@ -614,6 +626,14 @@ class Track : public QObject {
             QT_RECURSIVE_MUTEX_LOCKER* pLock,
             const QList<NotePointer>& notes);
 
+    /// Sets the phrases and returns a boolean to indicate if they were updated.
+    /// Only supposed to be called while the caller guards this a lock.
+    bool setPhrasesWhileLocked(const QList<PhrasePointer>& phrases);
+
+    void setPhrasesMarkDirtyAndUnlock(
+            QT_RECURSIVE_MUTEX_LOCKER* pLock,
+            const QList<PhrasePointer>& phrases);
+
     /// Merge additional metadata that is not (yet) stored in the database
     /// and only available from file tags.
     ///
@@ -650,6 +670,9 @@ class Track : public QObject {
 
     // The list of ETA notes for the track
     QList<NotePointer> m_notes;
+
+    // The list of phrases for the track
+    QList<PhrasePointer> m_phrases;
 
 #ifdef __STEM__
     // The list of stem info

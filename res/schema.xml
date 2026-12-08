@@ -620,4 +620,27 @@ reapplying those migrations.
       ALTER TABLE library ADD COLUMN downbeat_position REAL DEFAULT -1;
     </sql>
   </revision>
+  <revision version="42" min_compatible="3">
+    <description>
+      Add the track_phrases table: typed ranges that mark the parts of a
+      track's arrangement (intro, buildup, drop, ...), placed by hand on the
+      waveform.
+      Backwards compatible: a new table that older Mixxx versions simply
+      ignore, so they can still open the database (min_compatible=3).
+      <!-- See src/track/phrase.h and src/library/dao/phrasesdao.h -->
+    </description>
+    <sql>
+      CREATE TABLE IF NOT EXISTS track_phrases (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        track_id INTEGER NOT NULL REFERENCES library(id),
+        <!-- mixxx::PhraseType, see src/track/phrase.h -->
+        type INTEGER DEFAULT 0 NOT NULL,
+        <!-- Start and end as engine sample positions, like the cues table. -->
+        position REAL DEFAULT -1 NOT NULL,
+        end_position REAL DEFAULT -1 NOT NULL,
+        <!-- mixxx::PhraseSource: 0 = placed by hand, 1 = from an analysis -->
+        source INTEGER DEFAULT 0 NOT NULL);
+      CREATE INDEX IF NOT EXISTS idx_track_phrases_track_id ON track_phrases (track_id);
+    </sql>
+  </revision>
 </schema>

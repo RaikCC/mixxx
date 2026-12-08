@@ -129,3 +129,63 @@ TEST_F(TrackDAOTest, etaNotesPersistedAcrossReload) {
     // Persisted notes are no longer dirty after the reload.
     EXPECT_FALSE(reloadedNotes.at(0)->isDirty());
 }
+
+// Round-trip test for the phrases (src/track/phrase.h): they must be persisted
+// when the track is saved and restored when it is reloaded, and a phrase that
+// was removed from the track must disappear from the database.
+TEST_F(TrackDAOTest, phrasesPersistedAcrossReload) {
+    const mixxx::FileInfo fileInfo(
+            QDir(QDir::tempPath()), QStringLiteral("track-with-phrases.mp3"));
+    TrackPointer pTrack = Track::newTemporary(mixxx::FileAccess(fileInfo));
+    pTrack->setDuration(135);
+
+    const auto start1 = mixxx::audio::FramePos(1000);
+    const auto end1 = mixxx::audio::FramePos(2000);
+    const auto start2 = mixxx::audio::FramePos(2000);
+    const auto end2 = mixxx::audio::FramePos(3500.5);
+    QList<PhrasePointer> phrases;
+    // Appended out of order: the reload returns them ordered by position.
+    phrases.append(PhrasePointer(
+            new Phrase(mixxx::PhraseType::Drop, start2, end2)));
+    phrases.append(PhrasePointer(
+            new Phrase(mixxx::PhraseType::Buildup, start1, end1)));
+    pTrack->setPhrases(phrases);
+
+    const TrackId trackId = internalCollection()->addTrack(pTrack, false);
+    ASSERT_TRUE(trackId.isValid());
+
+    // Dropping the last reference evicts the track from the cache synchronously,
+    // so the lookup below reloads it from the database instead of returning the
+    // cached in-memory object.
+    phrases.clear();
+    pTrack.reset();
+    ASSERT_TRUE(GlobalTrackCacheLocker().isEmpty());
+
+    TrackPointer pReloaded = internalCollection()->getTrackById(trackId);
+    ASSERT_TRUE(pReloaded);
+    QList<PhrasePointer> reloaded = pReloaded->getPhrases();
+    ASSERT_EQ(2, reloaded.size());
+    EXPECT_EQ(mixxx::PhraseType::Buildup, reloaded.at(0)->getType());
+    EXPECT_EQ(start1, reloaded.at(0)->getStartPosition());
+    EXPECT_EQ(end1, reloaded.at(0)->getEndPosition());
+    EXPECT_EQ(mixxx::PhraseType::Drop, reloaded.at(1)->getType());
+    EXPECT_EQ(start2, reloaded.at(1)->getStartPosition());
+    EXPECT_EQ(end2, reloaded.at(1)->getEndPosition());
+    EXPECT_EQ(mixxx::PhraseSource::Manual, reloaded.at(0)->getSource());
+    EXPECT_FALSE(reloaded.at(0)->isDirty());
+
+    // Change one phrase and remove the other, then save by evicting again.
+    reloaded.at(0)->setType(mixxx::PhraseType::Breakdown);
+    reloaded.removeAt(1);
+    pReloaded->setPhrases(reloaded);
+    reloaded.clear();
+    pReloaded.reset();
+    ASSERT_TRUE(GlobalTrackCacheLocker().isEmpty());
+
+    pReloaded = internalCollection()->getTrackById(trackId);
+    ASSERT_TRUE(pReloaded);
+    reloaded = pReloaded->getPhrases();
+    ASSERT_EQ(1, reloaded.size());
+    EXPECT_EQ(mixxx::PhraseType::Breakdown, reloaded.at(0)->getType());
+    EXPECT_EQ(start1, reloaded.at(0)->getStartPosition());
+}

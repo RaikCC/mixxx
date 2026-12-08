@@ -11,6 +11,7 @@
 #include "library/dao/directorydao.h"
 #include "library/dao/libraryhashdao.h"
 #include "library/dao/notesdao.h"
+#include "library/dao/phrasesdao.h"
 #include "library/dao/playlistdao.h"
 #include "library/dao/trackdao.h"
 #include "library/trackset/crate/cratestorage.h"
@@ -157,6 +158,7 @@ class TrackCollection : public QObject,
     FRIEND_TEST(TrackDAOTest, detectMovedTracks);
     FRIEND_TEST(TrackDAOTest, bpmLockPreservedForTrackWithoutBeats);
     FRIEND_TEST(TrackDAOTest, etaNotesPersistedAcrossReload);
+    FRIEND_TEST(TrackDAOTest, phrasesPersistedAcrossReload);
     TrackId addTrack(
             const TrackPointer& pTrack,
             bool unremove);
@@ -180,6 +182,7 @@ class TrackCollection : public QObject,
     CrateStorage m_crates;
     CueDAO m_cueDao;
     NotesDAO m_notesDao;
+    PhrasesDAO m_phrasesDao;
     DirectoryDAO m_directoryDao;
     AnalysisDao m_analysisDao;
     LibraryHashDAO m_libraryHashDao;

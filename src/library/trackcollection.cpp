@@ -20,7 +20,7 @@ TrackCollection::TrackCollection(
         const UserSettingsPointer& pConfig)
         : QObject(parent),
           m_analysisDao(pConfig),
-          m_trackDao(m_cueDao, m_notesDao, m_playlistDao,
+          m_trackDao(m_cueDao, m_notesDao, m_phrasesDao, m_playlistDao,
                      m_analysisDao, m_libraryHashDao, pConfig) {
     // Forward signals from TrackDAO
     connect(&m_trackDao,
@@ -75,6 +75,7 @@ void TrackCollection::connectDatabase(const QSqlDatabase& database) {
     m_playlistDao.initialize(database);
     m_cueDao.initialize(database);
     m_notesDao.initialize(database);
+    m_phrasesDao.initialize(database);
     m_directoryDao.initialize(database);
     m_analysisDao.initialize(database);
     m_libraryHashDao.initialize(database);
@@ -399,6 +400,7 @@ bool TrackCollection::purgeTracks(
     // TODO(XXX): Move reversible actions inside transaction
     m_cueDao.deleteCuesForTracks(trackIds);
     m_notesDao.deleteNotesForTracks(trackIds);
+    m_phrasesDao.deletePhrasesForTracks(trackIds);
     m_playlistDao.removeTracksFromPlaylists(trackIds, true);
     m_analysisDao.deleteAnalyses(trackIds);
 
