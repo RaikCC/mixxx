@@ -1286,6 +1286,7 @@ add_library(
   src/engine/controls/enginecontrol.cpp
   src/engine/controls/keycontrol.cpp
   src/engine/controls/loopingcontrol.cpp
+  src/engine/controls/phrasecontrol.cpp
   src/engine/controls/quantizecontrol.cpp
   src/engine/controls/ratecontrol.cpp
   src/engine/effects/engineeffect.cpp
@@ -2811,6 +2812,7 @@ if(BUILD_TESTING)
     src/test/taglibtest.cpp
     src/test/trackdao_test.cpp
     src/test/phrase_test.cpp
+    src/test/phrasecontrol_test.cpp
     src/test/trackexport_test.cpp
     src/test/trackmetadata_test.cpp
     src/test/trackmetadataexport_test.cpp

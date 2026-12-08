@@ -16,6 +16,7 @@
 #include "engine/controls/enginecontrol.h"
 #include "engine/controls/keycontrol.h"
 #include "engine/controls/loopingcontrol.h"
+#include "engine/controls/phrasecontrol.h"
 #include "engine/controls/quantizecontrol.h"
 #include "engine/controls/ratecontrol.h"
 #include "engine/enginemixer.h"
@@ -243,6 +244,9 @@ EngineBuffer::EngineBuffer(const QString& group,
     // Create the cue controller
     m_pCueControl = new CueControl(group, pConfig);
     addControl(m_pCueControl);
+
+    // Controls that seek by the phrases of the track (fork feature)
+    addControl(new PhraseControl(group, pConfig));
 
     connect(m_pLoopingControl,
             &LoopingControl::loopReset,

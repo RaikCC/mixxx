@@ -144,6 +144,24 @@ PhrasePointer phraseAt(const QList<PhrasePointer>& phrases,
     return {};
 }
 
+audio::FramePos nextBoundary(const QList<PhrasePointer>& phrases,
+        audio::FramePos position) {
+    audio::FramePos boundary;
+    if (!position.isValid()) {
+        return boundary;
+    }
+    const auto consider = [&](audio::FramePos candidate) {
+        if (candidate > position && (!boundary.isValid() || candidate < boundary)) {
+            boundary = candidate;
+        }
+    };
+    for (const auto& pPhrase : phrases) {
+        consider(pPhrase->getStartPosition());
+        consider(pPhrase->getEndPosition());
+    }
+    return boundary;
+}
+
 Range freeSpaceAround(const QList<PhrasePointer>& phrases,
         const Phrase* pIgnore,
         Range range,
@@ -255,6 +273,20 @@ Range resizeEnd(const QList<PhrasePointer>& phrases,
 }
 
 } // namespace PhraseLayout
+
+audio::FramePos phrasePreAlignPosition(audio::FramePos ownTarget,
+        double ownFramesPerSecond,
+        audio::FramePos otherPosition,
+        audio::FramePos otherBoundary,
+        double otherFramesPerSecond) {
+    if (!ownTarget.isValid() || !otherPosition.isValid() ||
+            !otherBoundary.isValid() || otherBoundary <= otherPosition ||
+            ownFramesPerSecond <= 0 || otherFramesPerSecond <= 0) {
+        return {};
+    }
+    const double seconds = (otherBoundary - otherPosition) / otherFramesPerSecond;
+    return ownTarget - seconds * ownFramesPerSecond;
+}
 
 } // namespace mixxx
 

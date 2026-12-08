@@ -228,3 +228,57 @@ TEST(PhraseLayoutTest, resizeStopsAtNeighboursAndKeepsTheMinimumLength) {
             phrases, *phrases.at(2), FramePos(900 * kBeat), kTrackEnd, kBeat);
     EXPECT_EQ(kTrackEnd, range.end);
 }
+
+TEST(PhraseLayoutTest, nextBoundaryIsTheNextStartOrEnd) {
+    const QList<PhrasePointer> phrases{makePhrase(0, 32), makePhrase(48, 80)};
+    // inside a phrase: its end
+    EXPECT_EQ(FramePos(32 * kBeat), PhraseLayout::nextBoundary(phrases, FramePos(10 * kBeat)));
+    // in a gap: the start of the next phrase
+    EXPECT_EQ(FramePos(48 * kBeat), PhraseLayout::nextBoundary(phrases, FramePos(40 * kBeat)));
+    // exactly on a boundary: the one after it
+    EXPECT_EQ(FramePos(48 * kBeat), PhraseLayout::nextBoundary(phrases, FramePos(32 * kBeat)));
+    // in front of the first phrase
+    EXPECT_EQ(FramePos(0), PhraseLayout::nextBoundary(phrases, FramePos(-5 * kBeat)));
+    // behind the last phrase, or without phrases
+    EXPECT_FALSE(PhraseLayout::nextBoundary(phrases, FramePos(80 * kBeat)).isValid());
+    EXPECT_FALSE(PhraseLayout::nextBoundary({}, FramePos(0)).isValid());
+}
+
+TEST(PhraseTest, preAlignPositionIsMeasuredInTime) {
+    // The other deck needs 10 s to its boundary: 480000 frames at 48 kHz.
+    // The own deck plays 8 % faster than its 44.1 kHz, so it covers
+    // 10 * 44100 * 1.08 frames of its track in that time.
+    const FramePos position = mixxx::phrasePreAlignPosition(
+            FramePos(2000000),
+            44100.0 * 1.08,
+            FramePos(100000),
+            FramePos(100000 + 480000),
+            48000.0);
+    ASSERT_TRUE(position.isValid());
+    EXPECT_NEAR(2000000 - 10 * 44100.0 * 1.08, position.value(), 1e-3);
+
+    // The same tempo on both decks: the same distance in frames, and with it
+    // the same number of beats.
+    const FramePos same = mixxx::phrasePreAlignPosition(
+            FramePos(64 * kBeat), 44100.0, FramePos(19.5 * kBeat), FramePos(32 * kBeat), 44100.0);
+    ASSERT_TRUE(same.isValid());
+    EXPECT_NEAR(51.5 * kBeat, same.value(), 1e-3);
+
+    // The target can be closer to the start of the track than the distance:
+    // the result then lies in front of the track.
+    const FramePos early = mixxx::phrasePreAlignPosition(
+            FramePos(4 * kBeat), 44100.0, FramePos(19.5 * kBeat), FramePos(32 * kBeat), 44100.0);
+    ASSERT_TRUE(early.isValid());
+    EXPECT_NEAR(-8.5 * kBeat, early.value(), 1e-3);
+
+    // Past the boundary, or nonsense speeds: no result.
+    EXPECT_FALSE(mixxx::phrasePreAlignPosition(
+            FramePos(2000000), 44100.0, FramePos(500), FramePos(400), 44100.0)
+                         .isValid());
+    EXPECT_FALSE(mixxx::phrasePreAlignPosition(
+            FramePos(2000000), 0.0, FramePos(100), FramePos(400), 44100.0)
+                         .isValid());
+    EXPECT_FALSE(mixxx::phrasePreAlignPosition(
+            FramePos(2000000), 44100.0, FramePos(100), FramePos(400), 0.0)
+                         .isValid());
+}

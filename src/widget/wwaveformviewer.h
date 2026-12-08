@@ -121,6 +121,10 @@ class WWaveformViewer : public WWidget, public TrackDropTarget {
     };
     ControlProxy* m_pShowPhrases;
     ControlProxy* m_pEditPhrases;
+    // Pre-align: Ctrl + click on a phrase, with or without edit mode. The
+    // deck seeks so that this phrase starts together with the next phrase
+    // change on the other deck (see PhraseControl).
+    ControlProxy* m_pPhrasePreAlign;
     // The phrase a left press grabbed and where. Null while no phrase is
     // being moved or resized.
     PhrasePointer m_pPressedPhrase;
@@ -151,6 +155,7 @@ class WWaveformViewer : public WWidget, public TrackDropTarget {
     void showNoteContextMenu(const QPoint& widgetPos, const QPoint& globalPos);
 
     // Phrase editing.
+    bool arePhrasesShown() const;
     bool isPhraseEditingActive() const;
     // Mouse position -> track position, neither clamped nor quantized.
     mixxx::audio::FramePos rawFramePosFromMouse(const QPoint& pos) const;

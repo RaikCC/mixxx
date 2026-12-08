@@ -480,7 +480,10 @@ void Tooltips::addStandardTooltips() {
             << tr("Show Phrases")
             << tr("Shows or hides the phrases on the waveforms of all decks.")
             << tr("A phrase marks one part of the arrangement, e.g. the intro, "
-                  "a buildup or the drop.");
+                  "a buildup or the drop.")
+            << tr("Ctrl + click a phrase to pre-align: the deck moves so that "
+                  "this phrase starts together with the next phrase change on "
+                  "the other deck.");
 
     add("edit_phrases")
             << tr("Edit Phrases")

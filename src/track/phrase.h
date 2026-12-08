@@ -183,6 +183,11 @@ struct Range {
 PhrasePointer phraseAt(const QList<PhrasePointer>& phrases,
         audio::FramePos position);
 
+/// The next point behind `position` at which a phrase starts or ends, i.e.
+/// where the arrangement changes next. Invalid if there is none.
+audio::FramePos nextBoundary(const QList<PhrasePointer>& phrases,
+        audio::FramePos position);
+
 /// The free space around `range`: from the end of the closest phrase in front
 /// of it to the start of the closest phrase behind it, limited to
 /// [0, trackEnd]. `range` itself has to be free, i.e. it must not overlap any
@@ -226,5 +231,27 @@ Range resizeEnd(const QList<PhrasePointer>& phrases,
         audio::FrameDiff_t minLengthFrames);
 
 } // namespace PhraseLayout
+
+/// Pre-align: where a deck has to be right now so that it reaches `ownTarget`
+/// at the moment another deck, which is at `otherPosition`, reaches
+/// `otherBoundary`.
+///
+/// Measured in time: the other deck needs a certain number of seconds to its
+/// boundary at its current playback speed, and this deck is placed that many
+/// seconds in front of its target at its own speed. Both speeds are given in
+/// track frames per second of real time, i.e. sample rate times rate ratio.
+///
+/// Deliberately not measured in beats. Counting beats only lands on the same
+/// moment if both decks play at the same tempo, and then it gives the same
+/// result as this. Measuring time also works across tempos, which is what
+/// makes it possible to swap into a drop from a track of a different tempo.
+///
+/// The result may lie in front of the start of the track. Invalid if the
+/// input is, or the other deck is already past its boundary.
+audio::FramePos phrasePreAlignPosition(audio::FramePos ownTarget,
+        double ownFramesPerSecond,
+        audio::FramePos otherPosition,
+        audio::FramePos otherBoundary,
+        double otherFramesPerSecond);
 
 } // namespace mixxx
