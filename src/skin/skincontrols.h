@@ -19,4 +19,7 @@ class SkinControls {
     ControlPushButton m_showSettings;
     ControlPushButton m_showSpinnies;
     ControlPushButton m_showVinylControl;
+    // Phrases (src/track/phrase.h): both switches are global, not per deck.
+    ControlPushButton m_showPhrases;
+    ControlPushButton m_editPhrases;
 };

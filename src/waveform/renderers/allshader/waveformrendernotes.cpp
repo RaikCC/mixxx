@@ -517,6 +517,8 @@ void allshader::WaveformRenderNotes::update() {
 
     const auto roundToPixel = createFunctionRoundToPixel(devicePixelRatio);
     const bool playing = m_pPlayControl && m_pPlayControl->get() != 0.0;
+    // Where the note stacks begin; lower while phrases are shown (setTopInset).
+    const float stackTop = kStackTopMargin + m_topInset;
 
     // Rebuilt below for the standing view; stays empty while playing (no labels
     // to click). Used by noteAtPoint() for the editor's hit-testing.
@@ -704,7 +706,7 @@ void allshader::WaveformRenderNotes::update() {
                 }
             }
             std::sort(blockers.begin(), blockers.end());
-            float y = kStackTopMargin;
+            float y = stackTop;
             for (const auto& blocker : blockers) {
                 if (y + label.height + kStackGap <= blocker.first) {
                     break; // fits entirely above this (and all higher) blockers
@@ -714,7 +716,7 @@ void allshader::WaveformRenderNotes::update() {
                 }
             }
             y = roundToPixel(
-                    std::min(y, std::max(kStackTopMargin, breadth - label.height)));
+                    std::min(y, std::max(stackTop, breadth - label.height)));
             m_labelNodes[label.index]->setQuad(label.x, y, devicePixelRatio);
             m_noteHitBoxes.push_back({notes[label.index],
                     QRectF(label.x, y, label.width, label.height),
@@ -847,7 +849,7 @@ void allshader::WaveformRenderNotes::update() {
     // Bars stack downward from the top margin; their heights vary now that the
     // content wraps (concept sections 7/10), so accumulate the offset instead of
     // using a fixed pitch.
-    float stackY = kStackTopMargin;
+    float stackY = stackTop;
     for (int k = 0; k < static_cast<int>(items.size()); ++k) {
         const EtaItem& item = items[k];
         const float opacity = item.passed ? m_etaAfterglowOpacity : 1.f;

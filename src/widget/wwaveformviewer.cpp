@@ -3,7 +3,10 @@
 #include <QApplication>
 #include <QDragEnterEvent>
 #include <QEvent>
+#include <QHash>
+#include <QIcon>
 #include <QMenu>
+#include <QPixmap>
 #include <algorithm>
 
 #include "control/controlproxy.h"
@@ -14,11 +17,16 @@
 #include "track/track.h"
 #include "util/dnd.h"
 #include "util/math.h"
+#include "waveform/phrasestyle.h"
 #include "waveform/waveformwidgetfactory.h"
 #include "waveform/widgets/waveformwidgetabstract.h"
 #include "widget/wcuemenupopup.h"
 #include "widget/wglwidget.h"
 #include "widget/wnotemenupopup.h"
+
+// The type a newly placed phrase is shown in until the menu assigns one: the
+// type that was chosen last, on any deck.
+mixxx::PhraseType WWaveformViewer::s_lastPhraseType = mixxx::PhraseType::Intro;
 
 WWaveformViewer::WWaveformViewer(
         const QString& group,
@@ -42,6 +50,15 @@ WWaveformViewer::WWaveformViewer(
 
     m_pQuantizeEnabled = new ControlProxy(
             group, "quantize", this, ControlFlag::NoAssertIfMissing);
+
+    m_pShowPhrases = new ControlProxy(PhraseStyle::kControlGroup,
+            PhraseStyle::kShowControl,
+            this,
+            ControlFlag::NoAssertIfMissing);
+    m_pEditPhrases = new ControlProxy(PhraseStyle::kControlGroup,
+            PhraseStyle::kEditControl,
+            this,
+            ControlFlag::NoAssertIfMissing);
 
     connect(m_pNoteMenuPopup.get(),
             &WNoteMenuPopup::noteRemoved,
@@ -116,6 +133,27 @@ void WWaveformViewer::mousePressEvent(QMouseEvent* event) {
                 return;
             }
         }
+        // In phrase edit mode the title bar and the two ends of a phrase are
+        // handles: pressing one arms moving or resizing the phrase instead of
+        // scratching. The rest of the waveform scratches as usual.
+        if (isPhraseEditingActive()) {
+            const PhraseHit hit = phraseAtPoint(event->pos());
+            if (hit.zone == PhraseZone::TitleBar ||
+                    hit.zone == PhraseZone::StartEdge ||
+                    hit.zone == PhraseZone::EndEdge) {
+                m_pPressedPhrase = hit.pPhrase;
+                m_pressedPhraseZone = hit.zone;
+                m_bDraggingPhrase = false;
+                const mixxx::audio::FramePos pressed = rawFramePosFromMouse(event->pos());
+                m_phraseGrabOffset = pressed.isValid()
+                        ? pressed - hit.pPhrase->getStartPosition()
+                        : 0;
+                setCursor(hit.zone == PhraseZone::TitleBar
+                                ? Qt::ClosedHandCursor
+                                : Qt::SizeHorCursor);
+                return;
+            }
+        }
         // If we are pitch-bending then disable and reset because the two
         // shouldn't be used at once.
         if (m_bBending) {
@@ -178,6 +216,23 @@ void WWaveformViewer::mouseDoubleClickEvent(QMouseEvent* event) {
         m_pScratchPositionEnable->set(0.0);
         m_bScratching = false;
     }
+#if QT_VERSION >= QT_VERSION_CHECK(6, 0, 0)
+    const QPoint globalPos = event->globalPosition().toPoint();
+#else
+    const QPoint globalPos = event->globalPos();
+#endif
+    // In phrase edit mode a double click belongs to the phrases: on a phrase
+    // it opens the type menu, on free waveform it places a new phrase. This
+    // also works while the deck is playing.
+    if (isPhraseEditingActive()) {
+        const PhraseHit hit = phraseAtPoint(event->pos());
+        if (hit.pPhrase) {
+            showPhraseMenu(hit.pPhrase, /*isNew=*/false, globalPos);
+        } else {
+            createPhraseAt(event->pos(), globalPos);
+        }
+        return;
+    }
     // Notes are authored in the standing view; while playing the labels are
     // hidden and replaced by the live-ETA preview.
     if (isPlaying()) {
@@ -187,11 +242,6 @@ void WWaveformViewer::mouseDoubleClickEvent(QMouseEvent* event) {
     if (!pTrack) {
         return;
     }
-#if QT_VERSION >= QT_VERSION_CHECK(6, 0, 0)
-    const QPoint globalPos = event->globalPosition().toPoint();
-#else
-    const QPoint globalPos = event->globalPos();
-#endif
     // Double-clicking an existing note edits it rather than stacking a new one
     // on top of it.
     NotePointer pExisting = m_waveformWidget->getNoteLabelAtPoint(event->pos());
@@ -228,6 +278,20 @@ void WWaveformViewer::mouseMoveEvent(QMouseEvent* event) {
         return;
     }
 
+    // Dragging an armed phrase handle moves or resizes the phrase live, past
+    // the same threshold as for notes.
+    if (m_pPressedPhrase) {
+        if (!m_bDraggingPhrase &&
+                (event->pos() - m_mouseAnchor).manhattanLength() >=
+                        QApplication::startDragDistance()) {
+            m_bDraggingPhrase = true;
+        }
+        if (m_bDraggingPhrase) {
+            dragPressedPhraseTo(event->pos());
+        }
+        return;
+    }
+
     // Only send signals for mouse moving if the left button is pressed
     if (m_bScratching) {
         int eventPosValue = m_waveformWidget->getOrientation() == Qt::Horizontal ?
@@ -252,12 +316,17 @@ void WWaveformViewer::mouseMoveEvent(QMouseEvent* event) {
         // clamp to [0.0, 1.0]
         v = math_clamp(v, 0.0, 1.0);
         m_pWheel->setParameter(v);
-    } else if (!isPlaying()) {
+    } else if (isPlaying()) {
+        updatePhraseHoverCursor(event->pos());
+    } else {
         // Hint that a standing note's label is clickable to edit it.
         if (m_waveformWidget->getNoteLabelAtPoint(event->pos())) {
             setCursor(Qt::PointingHandCursor);
-        } else if (cursor().shape() == Qt::PointingHandCursor) {
-            setCursor(Qt::ArrowCursor);
+        } else {
+            if (cursor().shape() == Qt::PointingHandCursor) {
+                setCursor(Qt::ArrowCursor);
+            }
+            updatePhraseHoverCursor(event->pos());
         }
         WaveformMarkPointer pMark;
         pMark = m_waveformWidget->getCueMarkAtPoint(event->pos());
@@ -302,6 +371,20 @@ void WWaveformViewer::mouseReleaseEvent(QMouseEvent* event) {
         return;
     }
 
+    // Finish moving or resizing a phrase. The phrase already followed the
+    // cursor, so there is nothing left to apply.
+    if (m_pPressedPhrase) {
+        m_pPressedPhrase.reset();
+        m_pressedPhraseZone = PhraseZone::None;
+        m_bDraggingPhrase = false;
+        m_mouseAnchor = QPoint();
+        setCursor(Qt::ArrowCursor);
+        if (event) {
+            updatePhraseHoverCursor(event->pos());
+        }
+        return;
+    }
+
     if (m_bScratching) {
         m_pScratchPositionEnable->set(0.0);
         m_bScratching = false;
@@ -314,6 +397,26 @@ void WWaveformViewer::mouseReleaseEvent(QMouseEvent* event) {
 
     // Set the cursor back to an arrow.
     setCursor(Qt::ArrowCursor);
+
+    // In phrase edit mode a right-click without dragging on a phrase opens its
+    // menu (type, delete), also while the deck is playing. A cue mark or an
+    // ETA note under the cursor keeps its own menu.
+    if (event && event->button() == Qt::RightButton && isPhraseEditingActive() &&
+            !m_pCueMenuPopup->isVisible() &&
+            (event->pos() - pressPos).manhattanLength() <= 2 &&
+            (isPlaying() ||
+                    (!m_pHoveredMark &&
+                            !m_waveformWidget->getNoteLabelAtPoint(event->pos())))) {
+        const PhraseHit hit = phraseAtPoint(event->pos());
+        if (hit.pPhrase) {
+#if QT_VERSION >= QT_VERSION_CHECK(6, 0, 0)
+            showPhraseMenu(hit.pPhrase, /*isNew=*/false, event->globalPosition().toPoint());
+#else
+            showPhraseMenu(hit.pPhrase, /*isNew=*/false, event->globalPos());
+#endif
+            return;
+        }
+    }
 
     // A right-click without dragging (so the pitch-bend above was a no-op) on the
     // standing waveform opens the note context menu (concept section 6: create a
@@ -514,19 +617,264 @@ mixxx::audio::FramePos WWaveformViewer::framePosFromMouse(const QPoint& pos) con
     auto framePos = mixxx::audio::FramePos::fromEngineSamplePos(samplePos);
 
     // Snap to the nearest beat when quantize is enabled (concept section 6).
-    if (m_pQuantizeEnabled && m_pQuantizeEnabled->toBool()) {
-        const TrackPointer pTrack = m_waveformWidget->getTrackInfo();
-        if (pTrack) {
-            const mixxx::BeatsPointer pBeats = pTrack->getBeats();
-            if (pBeats) {
-                const auto closest = pBeats->findClosestBeat(framePos);
-                if (closest.isValid()) {
-                    framePos = closest;
-                }
-            }
+    return quantizedFramePos(framePos);
+}
+
+mixxx::audio::FramePos WWaveformViewer::quantizedFramePos(
+        mixxx::audio::FramePos position) const {
+    if (!position.isValid() || !m_waveformWidget ||
+            !m_pQuantizeEnabled || !m_pQuantizeEnabled->toBool()) {
+        return position;
+    }
+    const TrackPointer pTrack = m_waveformWidget->getTrackInfo();
+    if (!pTrack) {
+        return position;
+    }
+    const mixxx::BeatsPointer pBeats = pTrack->getBeats();
+    if (!pBeats) {
+        return position;
+    }
+    const auto closest = pBeats->findClosestBeat(position);
+    return closest.isValid() ? closest : position;
+}
+
+mixxx::audio::FramePos WWaveformViewer::rawFramePosFromMouse(const QPoint& pos) const {
+    if (!m_waveformWidget) {
+        return {};
+    }
+    const double trackSamples = m_waveformWidget->getTrackSamples();
+    if (trackSamples <= 0.0) {
+        return {};
+    }
+    // Same mapping as framePosFromMouse(), without clamping to the track: a
+    // drag may leave the track and is limited by the phrase rules instead.
+    const double samplePos = pos.x() * 2.0 * m_waveformWidget->getAudioSamplePerPixel() +
+            m_waveformWidget->getFirstDisplayedPosition() * trackSamples;
+    return mixxx::audio::FramePos::fromEngineSamplePos(samplePos);
+}
+
+double WWaveformViewer::pixelFromFramePos(mixxx::audio::FramePos position) const {
+    // Inverse of rawFramePosFromMouse().
+    const double trackSamples = m_waveformWidget->getTrackSamples();
+    const double samplesPerPixel = 2.0 * m_waveformWidget->getAudioSamplePerPixel();
+    if (samplesPerPixel <= 0.0) {
+        return 0.0;
+    }
+    return (position.toEngineSamplePos() -
+                   m_waveformWidget->getFirstDisplayedPosition() * trackSamples) /
+            samplesPerPixel;
+}
+
+bool WWaveformViewer::isPhraseEditingActive() const {
+    return m_pEditPhrases->toBool() && m_pShowPhrases->toBool() &&
+            m_waveformWidget &&
+            m_waveformWidget->getType() != WaveformWidgetType::Empty &&
+            m_waveformWidget->getOrientation() == Qt::Horizontal &&
+            m_waveformWidget->getTrackInfo() &&
+            m_waveformWidget->getTrackSamples() > 0.0;
+}
+
+WWaveformViewer::PhraseHit WWaveformViewer::phraseAtPoint(const QPoint& pos) const {
+    const TrackPointer pTrack = m_waveformWidget ? m_waveformWidget->getTrackInfo() : TrackPointer();
+    if (!pTrack) {
+        return {};
+    }
+    const double x = pos.x();
+    const QList<PhrasePointer> phrases = pTrack->getPhrases();
+    for (const auto& pPhrase : phrases) {
+        const double x0 = pixelFromFramePos(pPhrase->getStartPosition());
+        const double x1 = pixelFromFramePos(pPhrase->getEndPosition());
+        if (x < x0 || x >= x1) {
+            continue;
+        }
+        // The resize zones lie inside the phrase, so at the border of two
+        // adjoining phrases each side of the border resizes its own phrase.
+        // On a very narrow phrase they shrink to leave a part that moves it.
+        const double edge = std::min<double>(PhraseStyle::kEdgeGrabWidth, (x1 - x0) / 3.0);
+        PhraseHit hit;
+        hit.pPhrase = pPhrase;
+        if (x < x0 + edge) {
+            hit.zone = PhraseZone::StartEdge;
+        } else if (x >= x1 - edge) {
+            hit.zone = PhraseZone::EndEdge;
+        } else if (pos.y() < PhraseStyle::kTitleBarHeight) {
+            hit.zone = PhraseZone::TitleBar;
+        } else {
+            hit.zone = PhraseZone::Body;
+        }
+        return hit;
+    }
+    return {};
+}
+
+void WWaveformViewer::updatePhraseHoverCursor(const QPoint& pos) {
+    PhraseZone zone = PhraseZone::None;
+    if (isPhraseEditingActive()) {
+        zone = phraseAtPoint(pos).zone;
+    }
+    switch (zone) {
+    case PhraseZone::StartEdge:
+    case PhraseZone::EndEdge:
+        setCursor(Qt::SizeHorCursor);
+        break;
+    case PhraseZone::TitleBar:
+        setCursor(Qt::OpenHandCursor);
+        break;
+    default:
+        if (cursor().shape() == Qt::SizeHorCursor ||
+                cursor().shape() == Qt::OpenHandCursor) {
+            setCursor(Qt::ArrowCursor);
+        }
+        break;
+    }
+}
+
+mixxx::audio::FrameDiff_t WWaveformViewer::minPhraseLengthFrames(
+        const TrackPointer& pTrack, mixxx::audio::FramePos position) const {
+    const mixxx::BeatsPointer pBeats = pTrack->getBeats();
+    if (pBeats && position.isValid()) {
+        const mixxx::audio::FramePos nextBeat =
+                pBeats->findNBeatsFromPosition(position, 1.0);
+        if (nextBeat.isValid() && nextBeat > position) {
+            return nextBeat - position;
         }
     }
-    return framePos;
+    return pTrack->getSampleRate().value() * 0.5;
+}
+
+void WWaveformViewer::createPhraseAt(const QPoint& widgetPos, const QPoint& globalPos) {
+    if (!m_waveformWidget) {
+        return;
+    }
+    const TrackPointer pTrack = m_waveformWidget->getTrackInfo();
+    if (!pTrack) {
+        return;
+    }
+    // Clamped to the track and, with quantize on, snapped to the closest beat.
+    const mixxx::audio::FramePos start = framePosFromMouse(widgetPos);
+    if (!start.isValid()) {
+        return;
+    }
+    const auto trackEnd = mixxx::audio::FramePos::fromEngineSamplePos(
+            m_waveformWidget->getTrackSamples());
+    // Without a beatgrid "32 beats" has no meaning; 16 s is 32 beats at 120 BPM.
+    const mixxx::audio::FramePos desiredEnd = mixxx::phraseDefaultEnd(
+            pTrack->getBeats(), start, pTrack->getSampleRate().value() * 16.0);
+
+    QList<PhrasePointer> phrases = pTrack->getPhrases();
+    // Shortened if the next phrase or the end of the track is closer than 32
+    // beats; invalid if there is no room at all.
+    const mixxx::PhraseLayout::Range range = mixxx::PhraseLayout::placeNew(
+            phrases, start, desiredEnd, trackEnd, minPhraseLengthFrames(pTrack, start));
+    if (!range.isValid()) {
+        return;
+    }
+    // Shown in the type that was chosen last until the menu assigns one.
+    auto pPhrase = PhrasePointer(new Phrase(s_lastPhraseType, range.start, range.end));
+    phrases.append(pPhrase);
+    pTrack->setPhrases(phrases);
+    showPhraseMenu(pPhrase, /*isNew=*/true, globalPos);
+}
+
+void WWaveformViewer::dragPressedPhraseTo(const QPoint& widgetPos) {
+    if (!m_waveformWidget || !m_pPressedPhrase) {
+        return;
+    }
+    const TrackPointer pTrack = m_waveformWidget->getTrackInfo();
+    const mixxx::audio::FramePos mousePos = rawFramePosFromMouse(widgetPos);
+    if (!pTrack || !mousePos.isValid()) {
+        return;
+    }
+    const QList<PhrasePointer> phrases = pTrack->getPhrases();
+    if (!phrases.contains(m_pPressedPhrase)) {
+        return; // deleted meanwhile, e.g. the track was reloaded
+    }
+    const auto trackEnd = mixxx::audio::FramePos::fromEngineSamplePos(
+            m_waveformWidget->getTrackSamples());
+    const Phrase& phrase = *m_pPressedPhrase;
+
+    // With quantize on the dragged end (or, when moving, the start) snaps to
+    // the beats. The rules in PhraseLayout then stop it at the neighbouring
+    // phrases, so phrases never overlap.
+    mixxx::PhraseLayout::Range range;
+    switch (m_pressedPhraseZone) {
+    case PhraseZone::TitleBar:
+        range = mixxx::PhraseLayout::move(phrases,
+                phrase,
+                quantizedFramePos(mousePos - m_phraseGrabOffset),
+                trackEnd);
+        break;
+    case PhraseZone::StartEdge:
+        range = mixxx::PhraseLayout::resizeStart(phrases,
+                phrase,
+                quantizedFramePos(mousePos),
+                trackEnd,
+                minPhraseLengthFrames(pTrack, phrase.getStartPosition()));
+        break;
+    case PhraseZone::EndEdge:
+        range = mixxx::PhraseLayout::resizeEnd(phrases,
+                phrase,
+                quantizedFramePos(mousePos),
+                trackEnd,
+                minPhraseLengthFrames(pTrack, phrase.getStartPosition()));
+        break;
+    default:
+        return;
+    }
+    // The phrase is connected to the track, so this marks the track dirty and
+    // the waveforms pick the new range up in their next frame.
+    m_pPressedPhrase->setRange(range.start, range.end);
+}
+
+void WWaveformViewer::showPhraseMenu(
+        const PhrasePointer& pPhrase, bool isNew, const QPoint& globalPos) {
+    if (!m_waveformWidget || !pPhrase) {
+        return;
+    }
+    // Keep the track alive and independent of the widget: the menu runs its
+    // own event loop, during which the deck may load another track.
+    const TrackPointer pTrack = m_waveformWidget->getTrackInfo();
+    if (!pTrack) {
+        return;
+    }
+
+    QMenu menu(this);
+    QHash<QAction*, mixxx::PhraseType> typeActions;
+    for (const mixxx::PhraseType type : mixxx::allPhraseTypes()) {
+        QPixmap swatch(12, 12);
+        swatch.fill(PhraseStyle::color(type));
+        QAction* pAction = menu.addAction(QIcon(swatch), mixxx::phraseTypeName(type));
+        if (!isNew && type == pPhrase->getType()) {
+            QFont font = pAction->font();
+            font.setBold(true);
+            pAction->setFont(font);
+        }
+        typeActions.insert(pAction, type);
+    }
+    QAction* pDelete = nullptr;
+    if (!isNew) {
+        menu.addSeparator();
+        pDelete = menu.addAction(tr("Delete phrase"));
+    }
+
+    QAction* pChosen = menu.exec(globalPos);
+
+    const auto removePhrase = [&]() {
+        QList<PhrasePointer> phrases = pTrack->getPhrases();
+        if (phrases.removeAll(pPhrase) > 0) {
+            pTrack->setPhrases(phrases);
+        }
+    };
+    if (pChosen && typeActions.contains(pChosen)) {
+        const mixxx::PhraseType type = typeActions.value(pChosen);
+        pPhrase->setType(type);
+        s_lastPhraseType = type;
+    } else if (pChosen && pChosen == pDelete) {
+        removePhrase();
+    } else if (isNew) {
+        // Dismissed without choosing a type: the phrase was not wanted.
+        removePhrase();
+    }
 }
 
 void WWaveformViewer::createNoteAt(const QPoint& widgetPos, const QPoint& globalPos) {

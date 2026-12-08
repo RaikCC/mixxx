@@ -35,6 +35,14 @@ class allshader::WaveformRenderMarkRange final : public ::WaveformRendererAbstra
 
     void update() override;
 
+    /// Keeps the ranges away from the top and the bottom of the waveform by
+    /// the given number of pixels. Used while phrases are shown, whose frames
+    /// and title bars a loop would otherwise cover (see waveformwidget.cpp).
+    void setVerticalInsets(float top, float bottom) {
+        m_topInset = top;
+        m_bottomInset = bottom;
+    }
+
   private:
     void updateNode(rendergraph::GeometryNode* pChild,
             QColor color,
@@ -42,6 +50,8 @@ class allshader::WaveformRenderMarkRange final : public ::WaveformRendererAbstra
             QVector2D rb);
 
     std::vector<WaveformMarkRange> m_markRanges;
+    float m_topInset{0.f};
+    float m_bottomInset{0.f};
 
     DISALLOW_COPY_AND_ASSIGN(WaveformRenderMarkRange);
 };

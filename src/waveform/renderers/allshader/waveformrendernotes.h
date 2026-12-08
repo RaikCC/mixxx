@@ -81,6 +81,13 @@ class allshader::WaveformRenderNotes final
     // returns null. Searched front-to-back so the topmost note wins.
     NotePointer noteAtPoint(QPointF point) const;
 
+    /// Moves the top of the note stacks down by the given number of pixels.
+    /// Used while phrases are shown, so the notes start below their title
+    /// bars instead of covering the labels (see waveformwidget.cpp).
+    void setTopInset(float topInset) {
+        m_topInset = topInset;
+    }
+
   private:
     // Pulls the current ETA Notes settings (concept section 9) from the
     // WaveformWidgetFactory singleton into the members below. Called at the top
@@ -215,6 +222,8 @@ class allshader::WaveformRenderNotes final
     int m_etaAfterglowBeats{6};
     float m_etaAfterglowOpacity{0.7f};
     float m_etaNoteWidthPx{240.f};
+
+    float m_topInset{0.f};
 
     DISALLOW_COPY_AND_ASSIGN(WaveformRenderNotes);
 };

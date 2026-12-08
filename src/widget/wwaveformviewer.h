@@ -2,6 +2,7 @@
 
 #include "audio/frame.h"
 #include "track/note.h"
+#include "track/phrase.h"
 #include "track/track_decl.h"
 #include "util/parented_ptr.h"
 #include "waveform/renderers/waveformmark.h"
@@ -102,6 +103,34 @@ class WWaveformViewer : public WWidget, public TrackDropTarget {
     NotePointer m_pPressedNote;
     bool m_bDraggingNote{false};
 
+    // Phrases (src/track/phrase.h). Both switches are global: they apply to
+    // the waveforms of all decks. While the edit mode is on, a double click
+    // places a phrase (instead of an ETA note), the title bar of a phrase
+    // moves it and its two ends resize it. Everywhere else on the waveform a
+    // press still scratches, so the track can be scrolled as usual.
+    enum class PhraseZone {
+        None,
+        Body,
+        TitleBar,
+        StartEdge,
+        EndEdge,
+    };
+    struct PhraseHit {
+        PhrasePointer pPhrase;
+        PhraseZone zone{PhraseZone::None};
+    };
+    ControlProxy* m_pShowPhrases;
+    ControlProxy* m_pEditPhrases;
+    // The phrase a left press grabbed and where. Null while no phrase is
+    // being moved or resized.
+    PhrasePointer m_pPressedPhrase;
+    PhraseZone m_pressedPhraseZone{PhraseZone::None};
+    bool m_bDraggingPhrase{false};
+    // Distance from the start of the phrase to the point its title bar was
+    // grabbed at, so the phrase does not jump under the cursor.
+    mixxx::audio::FrameDiff_t m_phraseGrabOffset{0};
+    static mixxx::PhraseType s_lastPhraseType;
+
     WaveformWidgetAbstract* m_waveformWidget;
 
     int m_dimBrightThreshold;
@@ -120,4 +149,24 @@ class WWaveformViewer : public WWidget, public TrackDropTarget {
     void createNoteAt(const QPoint& widgetPos, const QPoint& globalPos);
     void openNoteEditor(const NotePointer& pNote, bool isNew, const QPoint& globalPos);
     void showNoteContextMenu(const QPoint& widgetPos, const QPoint& globalPos);
+
+    // Phrase editing.
+    bool isPhraseEditingActive() const;
+    // Mouse position -> track position, neither clamped nor quantized.
+    mixxx::audio::FramePos rawFramePosFromMouse(const QPoint& pos) const;
+    // Snaps to the closest beat if the deck's quantize is on.
+    mixxx::audio::FramePos quantizedFramePos(mixxx::audio::FramePos position) const;
+    double pixelFromFramePos(mixxx::audio::FramePos position) const;
+    PhraseHit phraseAtPoint(const QPoint& pos) const;
+    // The shortest a phrase at `position` may get: one beat, or half a
+    // second if the track has no beatgrid.
+    mixxx::audio::FrameDiff_t minPhraseLengthFrames(
+            const TrackPointer& pTrack, mixxx::audio::FramePos position) const;
+    void createPhraseAt(const QPoint& widgetPos, const QPoint& globalPos);
+    void dragPressedPhraseTo(const QPoint& widgetPos);
+    // The menu with the 14 types (and "Delete"). Dismissing it for a phrase
+    // that was just placed discards that phrase again.
+    void showPhraseMenu(const PhrasePointer& pPhrase, bool isNew, const QPoint& globalPos);
+    // Sets the resize/move cursor while hovering a handle in edit mode.
+    void updatePhraseHoverCursor(const QPoint& pos);
 };

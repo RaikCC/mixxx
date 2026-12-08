@@ -98,6 +98,10 @@ class WOverview : public WWidget, public TrackDropTarget {
     void drawPickupPosition(QPainter* pPainter);
     void drawTimeRuler(QPainter* pPainter);
     void drawMarkLabels(QPainter* pPainter, const float offset, const float gain);
+    // The phrases of the track (src/track/phrase.h): tint, frame and, where
+    // it fits, an abbreviated label.
+    void drawPhrases(QPainter* pPainter, const float offset, const float gain);
+    bool hasVisiblePhrases() const;
     void drawPassthroughOverlay(QPainter* pPainter);
     void paintText(const QString& text, QPainter* pPainter);
     double samplePositionToSeconds(double sample);
@@ -195,6 +199,8 @@ class WOverview : public WWidget, public TrackDropTarget {
     PollingControlProxy m_playpositionControl;
     parented_ptr<ControlProxy> m_pPassthroughControl;
     parented_ptr<ControlProxy> m_pTypeControl;
+    // Global visibility switch of the phrases, see waveform/phrasestyle.h
+    parented_ptr<ControlProxy> m_pShowPhrasesControl;
     parented_ptr<ControlProxy> m_pMinuteMarkersControl;
     // Controls to trigger update of amplitude scaling
     parented_ptr<ControlProxy> m_pReplayGain;

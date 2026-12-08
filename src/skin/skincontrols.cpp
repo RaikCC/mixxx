@@ -42,6 +42,15 @@ SkinControls::SkinControls()
                   true),
           m_showVinylControl(ConfigKey(kSkinGroup, QStringLiteral("show_vinylcontrol")),
                   true,
+                  false),
+          // Visibility is remembered across restarts.
+          m_showPhrases(ConfigKey(kSkinGroup, QStringLiteral("show_phrases")),
+                  true,
+                  true),
+          // The edit mode is not: it changes what a double click on the
+          // waveform does, so every session starts with it switched off.
+          m_editPhrases(ConfigKey(kSkinGroup, QStringLiteral("edit_phrases")),
+                  false,
                   false) {
     m_showEffectRack.setButtonMode(mixxx::control::ButtonMode::Toggle);
     m_showLibraryCoverArt.setButtonMode(mixxx::control::ButtonMode::Toggle);
@@ -55,6 +64,29 @@ SkinControls::SkinControls()
     m_showSettings.setButtonMode(mixxx::control::ButtonMode::Toggle);
     m_showSpinnies.setButtonMode(mixxx::control::ButtonMode::Toggle);
     m_showVinylControl.setButtonMode(mixxx::control::ButtonMode::Toggle);
+    m_showPhrases.setButtonMode(mixxx::control::ButtonMode::Toggle);
+    m_editPhrases.setButtonMode(mixxx::control::ButtonMode::Toggle);
+
+    // Editing invisible phrases makes no sense: switching the edit mode on
+    // shows them, hiding them ends the edit mode. valueChanged() is only
+    // emitted for changes made by others (skin, controllers), so the two
+    // connections cannot trigger each other.
+    QObject::connect(&m_editPhrases,
+            &ControlObject::valueChanged,
+            &m_showPhrases,
+            [this](double value) {
+                if (value > 0) {
+                    m_showPhrases.set(1.0);
+                }
+            });
+    QObject::connect(&m_showPhrases,
+            &ControlObject::valueChanged,
+            &m_editPhrases,
+            [this](double value) {
+                if (value <= 0) {
+                    m_editPhrases.set(0.0);
+                }
+            });
 
     m_showEffectRack.addAlias(ConfigKey(QStringLiteral("[EffectRack1]"), QStringLiteral("show")));
     m_showLibraryCoverArt.addAlias(ConfigKey(

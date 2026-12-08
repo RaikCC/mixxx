@@ -81,11 +81,14 @@ void WaveformRenderMarkRange::update() {
             appendChildNode(std::move(pNode));
         }
 
+        const float breadth = static_cast<float>(m_waveformRenderer->getBreadth());
+        // The insets only apply while there is room for them.
+        const bool inset = breadth > 2.f * (m_topInset + m_bottomInset);
         updateNode(pChild,
                 color,
-                {static_cast<float>(startPosition), 0.f},
+                {static_cast<float>(startPosition), inset ? m_topInset : 0.f},
                 {static_cast<float>(endPosition) + 1.f,
-                        static_cast<float>(m_waveformRenderer->getBreadth())});
+                        inset ? breadth - m_bottomInset : breadth});
 
         pChild = static_cast<GeometryNode*>(pChild->nextSibling());
     }

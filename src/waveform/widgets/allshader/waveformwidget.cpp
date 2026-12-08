@@ -4,6 +4,7 @@
 #include <QApplication>
 #include <QWheelEvent>
 
+#include "waveform/phrasestyle.h"
 #include "waveform/renderers/allshader/waveformrenderbackground.h"
 #include "waveform/renderers/allshader/waveformrenderbeat.h"
 #include "waveform/renderers/allshader/waveformrenderdownbeat.h"
@@ -19,6 +20,7 @@
 #include "waveform/renderers/allshader/waveformrendermark.h"
 #include "waveform/renderers/allshader/waveformrendermarkrange.h"
 #include "waveform/renderers/allshader/waveformrendernotes.h"
+#include "waveform/renderers/allshader/waveformrenderphrases.h"
 #include "waveform/waveformwidgetfactory.h"
 #include "waveform/widgets/allshader/moc_waveformwidget.cpp"
 
@@ -33,6 +35,8 @@ WaveformWidget::WaveformWidget(QWidget* parent,
           m_type(type),
           m_pWaveformRenderMarkSlip(nullptr),
           m_pWaveformRenderNotes(nullptr),
+          m_pWaveformRenderPhrasesTint(nullptr),
+          m_pWaveformRenderPhrasesFrame(nullptr),
           m_pWaveformRendererSignal(nullptr) {
     auto pTopNode = std::make_unique<rendergraph::Node>();
     auto pOpacityNode = std::make_unique<rendergraph::OpacityNode>();
@@ -43,6 +47,11 @@ WaveformWidget::WaveformWidget(QWidget* parent,
             WaveformWidgetFactory::instance()->getEndOfTrackWarningTime());
     pOpacityNode->appendChildNode(std::move(pEndOfTrackRenderer));
     pOpacityNode->appendChildNode(addRendererNode<WaveformRendererPreroll>());
+    // The tint of the phrases goes below the loop range, so a loop is drawn
+    // on top of it and stays the stronger signal.
+    m_pWaveformRenderPhrasesTint = pOpacityNode->appendChildNode(
+            addRendererNode<WaveformRenderPhrases>(
+                    WaveformRenderPhrases::Layer::Tint));
     m_pWaveformRenderMarkRange = pOpacityNode->appendChildNode(
             addRendererNode<WaveformRenderMarkRange>());
 
@@ -62,6 +71,11 @@ WaveformWidget::WaveformWidget(QWidget* parent,
     }
     pOpacityNode->appendChildNode(addRendererNode<WaveformRenderBeat>());
     pOpacityNode->appendChildNode(addRendererNode<WaveformRenderDownbeat>());
+    // The frames and labels of the phrases go above the waveform and the
+    // beatgrid, but below the notes and the marks.
+    m_pWaveformRenderPhrasesFrame = pOpacityNode->appendChildNode(
+            addRendererNode<WaveformRenderPhrases>(
+                    WaveformRenderPhrases::Layer::Frame));
     m_pWaveformRenderNotes = pOpacityNode->appendChildNode(addRendererNode<WaveformRenderNotes>());
     m_pWaveformRenderMark = pOpacityNode->appendChildNode(addRendererNode<WaveformRenderMark>());
 
@@ -159,6 +173,17 @@ mixxx::Duration WaveformWidget::render() {
 void WaveformWidget::paintGL() {
     // opacity of 0.f effectively skips the subtree rendering
     m_pOpacityNode->setOpacity(shouldOnlyDrawBackground() ? 0.f : 1.f);
+
+    m_pWaveformRenderPhrasesTint->update();
+    m_pWaveformRenderPhrasesFrame->update();
+    // While phrases are shown, loops and ETA notes stay clear of the title
+    // bars and of the bottom frame line, so the frames remain visible.
+    const bool hasPhrases = m_pWaveformRenderPhrasesFrame->hasVisiblePhrases();
+    m_pWaveformRenderMarkRange->setVerticalInsets(
+            hasPhrases ? PhraseStyle::kTitleBarHeight : 0.f,
+            hasPhrases ? PhraseStyle::kFrameWidth + 1.f : 0.f);
+    m_pWaveformRenderNotes->setTopInset(
+            hasPhrases ? PhraseStyle::kTitleBarHeight : 0.f);
 
     m_pWaveformRenderMark->update();
     m_pWaveformRenderMarkRange->update();

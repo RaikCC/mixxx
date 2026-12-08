@@ -12,6 +12,7 @@ class WaveformWidget;
 class WaveformRenderMark;
 class WaveformRenderMarkRange;
 class WaveformRenderNotes;
+class WaveformRenderPhrases;
 }
 
 class allshader::WaveformWidget final : public ::WGLWidget,
@@ -75,6 +76,9 @@ class allshader::WaveformWidget final : public ::WGLWidget,
     WaveformRenderMarkRange* m_pWaveformRenderMarkRange;
     WaveformRenderMark* m_pWaveformRenderMarkSlip;
     WaveformRenderNotes* m_pWaveformRenderNotes;
+    // Phrases are drawn in two layers, see waveformrenderphrases.h.
+    WaveformRenderPhrases* m_pWaveformRenderPhrasesTint;
+    WaveformRenderPhrases* m_pWaveformRenderPhrasesFrame;
 
     WaveformRendererSignalBase* m_pWaveformRendererSignal;
 

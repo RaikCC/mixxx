@@ -15,6 +15,7 @@
 #include "mixer/playermanager.h"
 #include "moc_woverview.cpp"
 #include "preferences/colorpalettesettings.h"
+#include "track/phrase.h"
 #include "track/track.h"
 #include "util/colorcomponents.h"
 #include "util/dnd.h"
@@ -22,6 +23,7 @@
 #include "util/math.h"
 #include "util/painterscope.h"
 #include "util/timer.h"
+#include "waveform/phrasestyle.h"
 #include "waveform/renderers/waveformoverviewrenderer.h"
 #include "waveform/waveform.h"
 #include "waveform/waveformwidgetfactory.h"
@@ -90,6 +92,15 @@ WOverview::WOverview(
             m_group, QStringLiteral("passthrough"), this, ControlFlag::NoAssertIfMissing);
     m_pPassthroughControl->connectValueChanged(this, &WOverview::onPassthroughChange);
     m_bPassthroughEnabled = m_pPassthroughControl->toBool();
+
+    m_pShowPhrasesControl = make_parented<ControlProxy>(
+            PhraseStyle::kControlGroup,
+            PhraseStyle::kShowControl,
+            this,
+            ControlFlag::NoAssertIfMissing);
+    m_pShowPhrasesControl->connectValueChanged(this, [this](double) {
+        update();
+    });
 
     m_pTypeControl = make_parented<ControlProxy>(
             QStringLiteral("[Waveform]"),
@@ -379,6 +390,14 @@ void WOverview::slotLoadingTrack(TrackPointer pNewTrack, TrackPointer pOldTrack)
                 &Track::cuesUpdated,
                 this,
                 &WOverview::receiveCuesUpdated);
+        disconnect(m_pCurrentTrack.get(),
+                &Track::phrasesUpdated,
+                this,
+                nullptr);
+        disconnect(m_pCurrentTrack.get(),
+                &Track::beatsUpdated,
+                this,
+                nullptr);
     }
 
     m_waveformSourceImage = QImage();
@@ -402,6 +421,16 @@ void WOverview::slotLoadingTrack(TrackPointer pNewTrack, TrackPointer pOldTrack)
                 &WOverview::slotWaveformSummaryUpdated);
         slotWaveformSummaryUpdated();
         connect(pNewTrack.get(), &Track::cuesUpdated, this, &WOverview::receiveCuesUpdated);
+        // Phrases are repainted when they change, and when the beatgrid does:
+        // their labels show the length in beats.
+        connect(pNewTrack.get(),
+                &Track::phrasesUpdated,
+                this,
+                QOverload<>::of(&QWidget::update));
+        connect(pNewTrack.get(),
+                &Track::beatsUpdated,
+                this,
+                QOverload<>::of(&QWidget::update));
     } else {
         m_pCurrentTrack.reset();
         m_pWaveform.clear();
@@ -719,6 +748,8 @@ void WOverview::paintEvent(QPaintEvent* pEvent) {
             const auto gain = static_cast<CSAMPLE_GAIN>(length() - 2) /
                     static_cast<CSAMPLE_GAIN>(trackSamples);
 
+            // Below the loop ranges, so a loop is drawn on top of them.
+            drawPhrases(&painter, offset, gain);
             drawRangeMarks(&painter, offset, gain);
             drawMarks(&painter, offset, gain);
             drawPickupPosition(&painter);
@@ -939,7 +970,88 @@ void WOverview::drawAnalyzerProgress(QPainter* pPainter) {
     }
 }
 
+bool WOverview::hasVisiblePhrases() const {
+    return m_pShowPhrasesControl->toBool() && m_pCurrentTrack &&
+            !m_pCurrentTrack->getPhrases().isEmpty();
+}
+
+void WOverview::drawPhrases(QPainter* pPainter, const float offset, const float gain) {
+    if (!m_pShowPhrasesControl->toBool() || !m_pCurrentTrack) {
+        return;
+    }
+    const QList<PhrasePointer> phrases = m_pCurrentTrack->getPhrases();
+    if (phrases.isEmpty()) {
+        return;
+    }
+    const mixxx::BeatsPointer pBeats = m_pCurrentTrack->getBeats();
+
+    PainterScope painterScope(pPainter);
+    QFont font = pPainter->font();
+    font.setPixelSize(static_cast<int>(
+            PhraseStyle::kOverviewLabelFontPixelSize * m_scaleFactor));
+    font.setBold(true);
+    pPainter->setFont(font);
+    const QFontMetricsF metrics(font);
+    const qreal textPadding = 2.0;
+
+    for (const auto& pPhrase : phrases) {
+        const qreal start = offset +
+                pPhrase->getStartPosition().toEngineSamplePos() * gain;
+        const qreal end = offset +
+                pPhrase->getEndPosition().toEngineSamplePos() * gain;
+        if (end <= start) {
+            continue;
+        }
+        const mixxx::PhraseType type = pPhrase->getType();
+        const QColor color = PhraseStyle::color(type);
+
+        // The frame is a 1 px line drawn just inside the range, so the frames
+        // of two adjoining phrases sit side by side in their two colours.
+        const QRectF rect = m_orientation == Qt::Horizontal
+                ? QRectF(QPointF(start, 0.0), QPointF(end, height()))
+                : QRectF(QPointF(0.0, start), QPointF(width(), end));
+        QColor tint = color;
+        tint.setAlphaF(PhraseStyle::kOverviewTintAlpha);
+        pPainter->fillRect(rect, tint);
+        pPainter->setPen(QPen(color, 1.0));
+        pPainter->setBrush(Qt::NoBrush);
+        pPainter->drawRect(rect.adjusted(0.5, 0.5, -0.5, -0.5));
+
+        if (m_orientation != Qt::Horizontal) {
+            continue;
+        }
+        // The label: the full form if the phrase is wide enough, else the
+        // abbreviation with the beat count, else the abbreviation alone, else
+        // nothing.
+        const int beats = PhraseStyle::beatCount(pBeats, *pPhrase);
+        const qreal available = rect.width() - 2.0 - 2.0 * textPadding;
+        QString text;
+        for (const QString& candidate : {PhraseStyle::label(type, beats),
+                     PhraseStyle::shortLabel(type, beats),
+                     mixxx::phraseTypeShortName(type)}) {
+            if (metrics.horizontalAdvance(candidate) <= available) {
+                text = candidate;
+                break;
+            }
+        }
+        if (text.isEmpty()) {
+            continue;
+        }
+        const QRectF textRect(rect.left() + 1.0,
+                1.0,
+                metrics.horizontalAdvance(text) + 2.0 * textPadding,
+                metrics.height());
+        // A dark backdrop keeps the text readable on any waveform colour.
+        pPainter->fillRect(textRect, QColor(0, 0, 0, 170));
+        pPainter->setPen(color);
+        pPainter->drawText(textRect, Qt::AlignCenter, text);
+    }
+}
+
 void WOverview::drawRangeMarks(QPainter* pPainter, const float& offset, const float& gain) {
+    // While phrases are shown a loop stays a little smaller than the phrases
+    // it lies on, so their frames remain visible around it.
+    const qreal inset = hasVisiblePhrases() ? PhraseStyle::kOverviewLoopInset : -2.0;
     for (auto&& markRange : m_markRanges) {
         if (!markRange.active() || !markRange.visible()) {
             continue;
@@ -971,11 +1083,11 @@ void WOverview::drawRangeMarks(QPainter* pPainter, const float& offset, const fl
 
         // let top and bottom of the rect out of the widget
         if (m_orientation == Qt::Horizontal) {
-            pPainter->drawRect(QRectF(QPointF(startPosition, -2.0),
-                    QPointF(endPosition, height() + 1.0)));
+            pPainter->drawRect(QRectF(QPointF(startPosition, inset),
+                    QPointF(endPosition, height() - 1.0 - inset)));
         } else {
-            pPainter->drawRect(QRectF(QPointF(-2.0, startPosition),
-                    QPointF(width() + 1.0, endPosition)));
+            pPainter->drawRect(QRectF(QPointF(inset, startPosition),
+                    QPointF(width() - 1.0 - inset, endPosition)));
         }
     }
 }
