@@ -153,6 +153,14 @@ bool WaveformRendererStem::preprocessInner() {
     const double visualIncrementPerPixel =
             (lastVisualFrame - firstVisualFrame) / static_cast<double>(stripLength);
 
+    // Nothing is displayed yet, e.g. on the paint that a resize triggers
+    // before the first position update. Without this check the rounding below
+    // divides 0 by 0 and hands qRound() a NaN, which is a fatal assert in a
+    // debug build. Same guard as in waveformrendererrgb.cpp.
+    if (visualIncrementPerPixel == 0.0) {
+        return false;
+    }
+
     // Per-band gain from the EQ knobs.
     float allGain(1.0);
     getGains(&allGain, nullptr, nullptr, nullptr);
