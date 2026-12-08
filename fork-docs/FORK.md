@@ -95,6 +95,7 @@ Rebase erneut anwenden (trivialer Cherry-Pick).
 | RB-Pool seriell | `src/engine/bufferscalers/rubberbandworkerpool.cpp` | `reserveThread()`-Schleife im ctor entfernt | `QThreadPool` zählt Reservierungen zum `activeThreadCount()`; mit `maxThreadCount()` Reservierungen gelingt pro Buffer genau **ein** `tryStart()` (Recycling des wartenden Threads), alle weiteren Stretch-Tasks laufen still seriell im RT-Engine-Thread. Stem-Deck: 1 Task im Worker + 3 inline statt 3+1 parallel. Gegen die Qt-6.10-Quelle (`areAllThreadsActive()`) verifiziert. |
 | Keylock-Worker ohne RT-Prio | `src/engine/bufferscalers/rubberbandtask.cpp`, `rubberbandworkerpool.{h,cpp}` | Pool-Threads heißen `RBWorker` und heben sich beim ersten Task auf SCHED_FIFO 78 (unter dem Audio-Callback, geclampt auf `RLIMIT_RTPRIO`) | `QThread::HighPriority` ist auf Linux unter SCHED_OTHER wirkungslos → der RT-Callback wartet in `RubberBandWrapper::process()` an der Semaphore auf verdrängbare Worker = Prioritätsinversion = sporadische Skips, v. a. bei Stems + Keylock (R3 läuft bei Keylock **immer**, auch bei 0.00 %). Engine-Thread (Inline-Tasks) wird per objectName-Guard nicht angefasst. Live-Diagnose 2026-07-26 auf dem G9: Mixxx-Node `ERR=3`, genau ein Pool-Worker als `TS` neben `data-loop.0` `FF 83`. |
 | Stretcher-Priming im Callback | `src/engine/bufferscalers/enginebufferscale.h`, `enginebufferscalerubberband.{h,cpp}`, `src/engine/enginebuffer.cpp` | `clearAsync()`: beim Deck-Stopp läuft Reset+Start-Padding des R3-Stretchers (~10 ms bei Stems) auf einem `QThreadPool::globalInstance()`-Worker statt im RT-Callback; Zustandsmaschine `Primed/InFlight` + Semaphore, jeder andere Stretcher-Zugriff synchronisiert via `ensurePrimed()` | Jeder Stopp riss die Callback-Frist (gemessen: `RubberBand::process` bis 11 ms allein fürs Pad); der nächste Start findet den Stretcher fertig vorgewärmt. In-Play-Pfade (Seeks, Richtungswechsel, Scaler-Switch) bleiben synchron und bit-identisch. Achtung Reihenfolge im Stop-Callback: `clearAsync()` erst NACH `setScaleParameters()` (sonst blockiert dessen `ensurePrimed()` sofort auf dem frisch gestarteten Worker). |
+| Stem-Renderer rundet NaN | `src/waveform/renderers/allshader/waveformrendererstem.cpp` | `preprocessInner()` bricht ab, wenn `visualIncrementPerPixel == 0` ist (derselbe Guard wie in `waveformrendererrgb.cpp`) | Beim Paint, den ein Resize vor dem ersten Positions-Update auslöst, ist der sichtbare Bereich leer; `qRound(0/0)` bekommt NaN. Im Debug-Build ist das mit Qt 6.10 ein fataler Assert (`qnumeric.h`, `qCheckedFPConversionToInteger`) — reproduzierbar, wenn Mixxx mit einem Stem-Track als Argument startet. Im Release-Build undefiniertes Verhalten ohne sichtbare Folge. Gefunden 2026-12-08 per Coredump. |
 
 ### Engine: Parallele Deck-Verarbeitung („Patch B", 2026-07-26)
 
@@ -260,6 +261,90 @@ Decks taktsynchron laufen oder um wie viele Schläge sie versetzt sind.
   `src/waveform/widgets/allshader/waveformwidget.cpp`,
   `src/skin/legacy/tooltips.cpp`, `CMakeLists.txt` und die LateNight-Skin-Dateien.
 
+### Waveform/Skin: Phrasen (2026-12-08)
+
+Fork-Feature über ETA Notes hinaus, Branch-Historie `feat/phrase-sections`.
+Eine **Phrase** ist ein von Hand gesetzter Abschnitt eines Tracks mit einem von
+14 Typen (Intro, Buildup, Drop …). Typen, Namen und Farben sind von djay Pro 6
+(„TrackSense") übernommen. Auf der scrollenden Waveform und in der Mini-Waveform
+erscheint jede Phrase als leicht getönte Fläche mit Rahmen in der Typfarbe und
+einem kleinen Label aus Typ und Beat-Anzahl („Drop · 32").
+
+Das ist die Variante, die Entscheidung 9 als einzig tragfähige nennt: Jede
+Phrase hat ihren eigenen Anfang und ihre eigene Länge, es gibt kein Raster.
+
+- **Zwei globale Schalter**, beide in der Toolbar über den Waveforms und beide
+  für alle Decks zugleich: **PHRASES** blendet die Phrasen ein und aus
+  (`[Skin],show_phrases`, wird gespeichert), **EDIT** schaltet den Editiermodus
+  (`[Skin],edit_phrases`, startet immer aus). Editieren schaltet die Anzeige
+  mit ein, Ausblenden beendet das Editieren (`SkinControls`).
+- **Bedienung im Editiermodus**, auch bei laufendem Deck:
+  - Doppelklick auf freie Waveform legt eine Phrase von 32 Beats an und öffnet
+    das Typ-Menü. Wird das Menü ohne Auswahl geschlossen, verschwindet die
+    Phrase wieder. Reicht der Platz bis zur nächsten Phrase oder zum Track-Ende
+    nicht für 32 Beats, wird sie entsprechend kürzer.
+  - Die getönte Leiste am oberen Rand einer Phrase verschiebt sie, die beiden
+    Enden (6 px) ändern die Länge. Der Rest der Fläche scratcht wie immer —
+    sonst ließe sich ein lückenlos markierter Track im Editiermodus nicht mehr
+    mit der Maus durchscrollen.
+  - Doppelklick oder Rechtsklick auf eine Phrase öffnet das Menü (Typ ändern,
+    löschen).
+  - Bei eingeschaltetem Quantize rasten Anfang und Ende auf Beats ein.
+  - Bei ausgeschaltetem Editiermodus verhält sich die Waveform wie vorher, der
+    Doppelklick legt dann wieder eine ETA Note an.
+- **Keine Überlappung, Lücken erlaubt.** Die Regeln stehen als reine Funktionen
+  in `mixxx::PhraseLayout` (`src/track/phrase.h`) und sind in
+  `src/test/phrase_test.cpp` getestet: Eine Phrase stoppt beim Verschieben und
+  beim Ziehen an ihren Nachbarn und an den Track-Enden, sie springt nie über
+  eine andere hinweg. Mindestlänge ein Beat.
+- **Datenmodell:** `Phrase` nach dem Muster von `Note`/`Cue`: Typ, Anfang und
+  Ende als Frame-Position, dazu die Herkunft (`PhraseSource`: von Hand oder aus
+  einer Analyse — die Analyse gibt es noch nicht, das Feld hält ihr den Platz
+  frei). Die Beat-Anzahl wird **nicht gespeichert**, sondern beim Zeichnen aus
+  dem Beatgrid gerechnet (`phraseLengthInBeats`). Ohne Beatgrid zeigt das Label
+  nur den Typ, und eine neue Phrase ist 16 s lang.
+- **Die Zahlenwerte von `PhraseType` stehen in der DB** und dürfen nie
+  umnummeriert werden. Neue Typen nur hinten anhängen.
+- **Persistenz:** Migration **v42**, neue Tabelle `track_phrases`
+  (`min_compatible="3"`, siehe Entscheidung 1). `PhrasesDAO` nach dem Muster von
+  `NotesDAO`, inklusive der eigenen Instanz im `LibraryScanner`.
+- **Rendering scrollende Waveform:** `WaveformRenderPhrases` hängt **zweimal**
+  im Baum, weil die beiden Hälften in verschiedene Tiefen gehören. Die Tönung
+  (`Layer::Tint`) liegt unter dem Loop-Bereich und der Waveform, Rahmen und
+  Label (`Layer::Frame`) liegen über Waveform und Beatgrid, aber unter Notes
+  und Marks. Das Label klebt am linken Rand, solange die Phrase sichtbar ist.
+- **Loops und ETA Notes weichen aus**, solange ein Track sichtbare Phrasen hat:
+  Der Loop-Bereich beginnt unter der Titelleiste und endet über der unteren
+  Rahmenlinie (`WaveformRenderMarkRange::setVerticalInsets`), die Note-Stapel
+  beginnen unter der Titelleiste (`WaveformRenderNotes::setTopInset`). Beides
+  setzt `WaveformWidget::paintGL()` pro Frame. In der Mini-Waveform ist der
+  Loop entsprechend 3 px kleiner.
+- **Mini-Waveform:** `WOverview::drawPhrases()`, gezeichnet vor den
+  Loop-Bereichen. Das Label kürzt sich nach Platz: „Drop · 32", dann „DR 32",
+  dann „DR", dann nichts. Editieren geht dort nicht.
+- **Gemeinsame Maße** (Rahmenstärke, Titelleistenhöhe, Greifzone, Deckkraft) in
+  `src/waveform/phrasestyle.h`. Renderer und Maus-Trefferprüfung in
+  `WWaveformViewer` lesen dieselben Konstanten, damit Gezeichnetes und
+  Greifbares übereinstimmen.
+- **Farben ändern:** Tabelle `kPhraseTypes` in `src/track/phrase.cpp`. Die
+  Werte sind aus dem Screenshot der djay-Farbeinstellungen gemessen; Intro und
+  Outro teilen sich dort wie hier ein Blau.
+- **Dateien:** neu `src/track/phrase.{h,cpp}`,
+  `src/library/dao/phrasesdao.{h,cpp}`, `src/waveform/phrasestyle.h`,
+  `src/waveform/renderers/allshader/waveformrenderphrases.{h,cpp}`,
+  `src/test/phrase_test.cpp`; geändert `res/schema.xml`,
+  `src/database/mixxxdb.cpp`, `src/track/track.{h,cpp}`,
+  `src/library/dao/trackdao.{h,cpp}` (ctor nimmt zusätzlich `PhrasesDAO&`),
+  `src/library/trackcollection.{h,cpp}`,
+  `src/library/scanner/libraryscanner.{h,cpp}`, `src/skin/skincontrols.{h,cpp}`,
+  `src/skin/legacy/tooltips.cpp`, `src/widget/wwaveformviewer.{h,cpp}`,
+  `src/widget/woverview.{h,cpp}`,
+  `src/waveform/widgets/allshader/waveformwidget.{h,cpp}`,
+  `src/waveform/renderers/allshader/waveformrendermarkrange.{h,cpp}`,
+  `src/waveform/renderers/allshader/waveformrendernotes.{h,cpp}`,
+  `src/test/trackdao_test.cpp`, `res/skins/LateNight/toolbar.xml`,
+  `CMakeLists.txt`.
+
 ### Dev-only (nicht feature-relevant)
 
 - **WSL-Guard** in `CMakeLists.txt` (~Z. 212): Upstreams `FATAL_ERROR` bei
@@ -306,6 +391,9 @@ Decks taktsynchron laufen oder um wie viele Schläge sie versetzt sind.
    Prinzip unkritisch. **Nicht erneut vorschlagen.** Falls Raik das Thema selbst
    aufbringt, bräuchte es Phrasenmarken pro Abschnitt (jede gilt ab ihrer
    Position). Der Code wurde gelöscht und war nie in `eta-notes`.
+   Genau diese Variante hat Raik am 2026-12-08 selbst beauftragt, siehe
+   „Phrasen" in Abschnitt 3: von Hand gesetzte Abschnitte mit eigenem Anfang
+   und eigener Länge. Das feste Raster bleibt verworfen.
 
 ## 5. Rebase-Leitfaden
 
@@ -326,7 +414,7 @@ Danach prüfen:
    Until-Mark-Look darf sich nicht ändern.
 3. **`CMakeLists.txt`:** es gibt **zwei** Waveform-Quellblöcke (mixxx-lib und
    QML); unsere Dateien gehören nur in den ersten. WSL-Guard-Patch neu bewerten.
-4. **ctor-Signaturen:** `TrackDAO` (Param `NotesDAO&`) und `WWaveformViewer`
+4. **ctor-Signaturen:** `TrackDAO` (Params `NotesDAO&`, `PhrasesDAO&`) und `WWaveformViewer`
    (Param `PlayerManager*`) — Aufrufer in `TrackCollection`, `LibraryScanner`,
    `legacyskinparser.cpp` mitziehen, falls Upstream dort umgebaut hat.
 5. Build + `mixxx-test` (`-j6`!) + GUI-Smoke (Track laden, Note anlegen,
@@ -345,7 +433,8 @@ ninja -j6 mixxx-test && ./mixxx-test    # -j6: volle Parallelität → OOM
 
 - DB/Settings unter `~/.mixxx/` (`mixxxdb.sqlite`, `mixxx.cfg` mit `[EtaNotes]`).
   Erster Fork-Start migriert eine ältere DB automatisch auf den aktuellen Stand
-  (v39 → v40 `track_notes`, v40 → v41 `downbeat_position`).
+  (v39 → v40 `track_notes`, v40 → v41 `downbeat_position`,
+  v41 → v42 `track_phrases`).
 - Headless-Tests: `QT_QPA_PLATFORM=offscreen ./mixxx-test --gtest_filter=…`,
   komplett: `QT_QPA_PLATFORM=offscreen ctest --output-on-failure` (~20 min,
   1232 Tests).
@@ -379,10 +468,30 @@ braucht nichts davon und wurde am 2026-09-18 erprobt:
    (Pflicht, sonst kollidiert es mit Raiks KWin):
 
    ```bash
-   env -u WAYLAND_DISPLAY -u DISPLAY dbus-run-session -- kwin_wayland --virtual \
+   env -u DISPLAY WAYLAND_DISPLAY=wayland-smoke XDG_CONFIG_HOME=<leeres-verz> \
+     dbus-run-session -- kwin_wayland --virtual \
      --xwayland --width 1920 --height 1080 --socket wayland-smoke \
      --no-lockscreen --no-global-shortcuts --exit-with-session ./session.sh
    ```
+
+   **Seit Plasma 6.6 zwingend (gefunden 2026-12-08):** KWin fragt für
+   XTest-Eingaben aus Xwayland um Erlaubnis („Kontrolle über Eingabegeräte").
+   Zwei Dinge gehören deshalb dazu, sonst landet dieser Dialog auf Raiks
+   **echtem** Desktop und die Klicks kommen nie an:
+
+   - `XDG_CONFIG_HOME` auf ein eigenes Verzeichnis mit einer `kwinrc`, die
+     `[Xwayland]` / `XwaylandEisNoPrompt=true` enthält. Das schaltet die Abfrage
+     nur für die verschachtelte Instanz ab, Raiks `~/.config/kwinrc` bleibt
+     unberührt.
+   - `WAYLAND_DISPLAY=wayland-smoke` schon für `dbus-run-session` setzen (nicht
+     entfernen). Der Portal-Prozess der Test-Sitzung erbt seine Umgebung vom
+     D-Bus-Daemon; ohne die Variable fällt Qt auf `wayland-0` zurück, also auf
+     Raiks Sitzung. `--virtual` sorgt dafür, dass KWin selbst die Variable
+     nicht als Aufforderung versteht, sich dort einzuhängen.
+
+   Probe vor dem ersten Klick: Mauszeiger per `XTestFakeMotionEvent` bewegen
+   und mit `XQueryPointer` nachlesen. Bleibt er stehen, wartet irgendwo ein
+   Dialog.
 
    `session.sh` startet Mixxx auf dem inneren Xwayland (war `:1`) und sperrt
    Audio komplett ab:
@@ -395,9 +504,12 @@ braucht nichts davon und wurde am 2026-09-18 erprobt:
 
    Ein Track als Argument landet direkt in Deck 1. Die allshader-Waveform
    rendert dort per Software-GL korrekt.
-3. **Dialog „Keine Ausgabegeräte"** mit Enter bestätigen (Weiter).
+3. **Dialog „Keine Ausgabegeräte"** bestätigen: Klick auf „Weiter" (im Dialog
+   etwa bei 117,145; Enter allein kam 2026-12-08 nicht an).
 4. **Screenshot:** `DISPLAY=:1 import -window <id> shot.png` (ImageMagick,
-   Fenster-ID aus `xwininfo -root -tree`). Das Bild zeigt Fensterkoordinaten.
+   Fenster-ID aus `xwininfo -root -tree`). Menüs und Popups sind eigene
+   X-Fenster und fehlen im Bild des Hauptfensters; sie tauchen in der
+   `xwininfo`-Liste auf und lassen sich einzeln aufnehmen. Das Bild zeigt Fensterkoordinaten.
    Für Klicks den Fenster-Offset aus `xwininfo` addieren (war `+0+34`).
 5. **Klicks und Tasten** per XTest über Python-ctypes, ohne Zusatzpakete:
 
