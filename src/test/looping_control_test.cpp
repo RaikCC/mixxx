@@ -1387,3 +1387,61 @@ TEST_F(LoopingControlTest, PhraseLoop_WithoutPhrasesDoesNothing) {
     phraseLoop.set(0.0);
     EXPECT_FALSE(isLoopEnabled());
 }
+
+// A saved loop (a loop on a hotcue) follows the active loop while it is the
+// one being played, so that adjusting the loop adjusts the hotcue. A phrase
+// loop is a new loop and must cut that tie. Otherwise the hotcue is silently
+// rewritten to the range of the phrase - which is what happened to a saved
+// loop of Raik's on 2026-12-09.
+TEST_F(LoopingControlTest, PhraseLoop_DoesNotRewriteASavedLoop) {
+    m_pTrack1->trySetBpm(120.0);
+    auto phraseLoop = PollingControlProxy(m_sGroup1, "phrase_loop");
+    auto hotcueSetLoop = PollingControlProxy(m_sGroup1, "hotcue_1_setloop");
+    auto hotcuePosition = PollingControlProxy(m_sGroup1, "hotcue_1_position");
+    auto hotcueEndPosition = PollingControlProxy(m_sGroup1, "hotcue_1_endposition");
+
+    const auto phraseStart = mixxx::audio::FramePos{800000};
+    const auto phraseEnd = mixxx::audio::FramePos{1234567};
+    m_pTrack1->setPhrases(
+            {PhrasePointer(new Phrase(mixxx::PhraseType::Drop, phraseStart, phraseEnd))});
+
+    // A 4 beat loop, saved on hotcue 1. It is now the active saved loop.
+    setCurrentPosition(mixxx::audio::FramePos{100000});
+    m_pButtonBeatLoop4Activate->set(1.0);
+    m_pButtonBeatLoop4Activate->set(0.0);
+    hotcueSetLoop.set(1.0);
+    hotcueSetLoop.set(0.0);
+    ProcessBuffer();
+    ASSERT_TRUE(isLoopEnabled());
+    const double savedStart = hotcuePosition.get();
+    const double savedEnd = hotcueEndPosition.get();
+    ASSERT_GE(savedStart, 0.0);
+    ASSERT_GT(savedEnd, savedStart);
+
+    // Leave that loop, go into the phrase and loop it.
+    phraseLoop.set(1.0);
+    phraseLoop.set(0.0);
+    EXPECT_FALSE(isLoopEnabled());
+    setCurrentPosition(mixxx::audio::FramePos{900000});
+    phraseLoop.set(1.0);
+    phraseLoop.set(0.0);
+    ASSERT_TRUE(isLoopEnabled());
+    EXPECT_NEAR(phraseStart.toEngineSamplePos(), m_pLoopStartPoint->get(), kLoopPositionMaxAbsError);
+    EXPECT_NEAR(phraseEnd.toEngineSamplePos(), m_pLoopEndPoint->get(), kLoopPositionMaxAbsError);
+    // Neither setting the phrase loop ...
+    EXPECT_DOUBLE_EQ(savedStart, hotcuePosition.get());
+    EXPECT_DOUBLE_EQ(savedEnd, hotcueEndPosition.get());
+
+    // ... nor changing it afterwards moves the saved loop.
+    m_pButtonLoopHalve->set(1.0);
+    m_pButtonLoopHalve->set(0.0);
+    ProcessBuffer();
+    m_pButtonLoopDouble->set(1.0);
+    m_pButtonLoopDouble->set(0.0);
+    ProcessBuffer();
+    phraseLoop.set(1.0);
+    phraseLoop.set(0.0);
+    ProcessBuffer();
+    EXPECT_DOUBLE_EQ(savedStart, hotcuePosition.get());
+    EXPECT_DOUBLE_EQ(savedEnd, hotcueEndPosition.get());
+}

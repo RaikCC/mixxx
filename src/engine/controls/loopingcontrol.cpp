@@ -1732,6 +1732,13 @@ void LoopingControl::slotPhraseLoopToggle(double pressed) {
         // Between two phrases, or the track has none: nothing to loop.
         return;
     }
+    // This is a new loop: stop tracking changes for a saved loop. While a
+    // loop on a hotcue is the one last played, CueControl keeps it tied to
+    // the active loop, so that adjusting the loop adjusts the hotcue. Without
+    // cutting that tie here, the hotcue would be rewritten to the range of
+    // the phrase (slotBeatLoop() does the same for a new beatloop).
+    emit loopReset();
+
     // The phrase is taken as it is. Its ends were quantized when it was
     // placed, if the user wanted that; quantizing again here could cut a
     // deliberately odd phrase short.
