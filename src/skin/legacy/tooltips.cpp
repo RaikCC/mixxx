@@ -488,12 +488,32 @@ void Tooltips::addStandardTooltips() {
     add("edit_phrases")
             << tr("Edit Phrases")
             << tr("Switches the phrase edit mode on or off, for all decks.")
-            << tr("Double-click the waveform to place a phrase of 32 beats and "
-                  "choose its type.")
+            << tr("Double-click the waveform to place a phrase of 32 beats. It "
+                  "gets the type chosen last; a groove follows a drop.")
             << tr("Drag the bar at the top of a phrase to move it, drag one of "
                   "its ends to change its length.")
-            << tr("Right-click a phrase to change its type or delete it.")
+            << tr("Right-click or double-click a phrase to change its type or "
+                  "delete it.")
             << tr("With quantize enabled, phrases snap to the beats.");
+
+    add("snap_phrases")
+            << tr("Snap Phrases")
+            << tr("Switches the phrase snap on or off, for all decks.")
+            << tr("While it is on, moving a playing deck with the jog wheel "
+                  "pulls the start of one of its phrases onto the end of a "
+                  "phrase of another playing deck, as soon as the two come "
+                  "close.")
+            << tr("The whole of both tracks is taken into account, not only "
+                  "what is on screen.");
+
+    add("phrase_timeline")
+            << tr("Phrase Timeline")
+            << tr("The phrases of all decks, one row per deck, on one time "
+                  "axis. The vertical line is now.")
+            << tr("Edges that sit above each other are reached at the same "
+                  "moment, whatever the tempos of the tracks.")
+            << tr("A phrase pulses when it ends where a phrase of another "
+                  "deck starts, or starts where one ends.");
 
     add("beats_translate_match_alignment")
             << tr("Adjust Beatgrid")

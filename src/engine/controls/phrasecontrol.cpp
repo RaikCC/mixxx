@@ -1,8 +1,13 @@
 #include "engine/controls/phrasecontrol.h"
 
+#include <QRegularExpression>
+#include <cmath>
+
 #include "control/controlobject.h"
 #include "control/controlproxy.h"
+#include "engine/channels/enginechannel.h"
 #include "engine/enginebuffer.h"
+#include "engine/enginemixer.h"
 #include "moc_phrasecontrol.cpp"
 #include "track/phrase.h"
 #include "track/track.h"
@@ -10,6 +15,33 @@
 
 namespace {
 const mixxx::Logger kLogger("PhraseControl");
+
+const QString kSkinGroup = QStringLiteral("[Skin]");
+const QString kSnapControl = QStringLiteral("snap_phrases");
+const QString kConfigGroup = QStringLiteral("[Phrases]");
+
+/// Default snap window: how close, in milliseconds, a phrase start has to
+/// come to a phrase end of another deck to be pulled onto it. Can be changed
+/// with `SnapWindowMs` under `[Phrases]` in mixxx.cfg.
+constexpr double kDefaultSnapWindowMs = 250.0;
+
+/// How often the snap looks at the decks while the mode is on.
+constexpr int kSnapIntervalMs = 20;
+/// How often it looks for the mode control while that does not exist yet:
+/// the decks are created before the skin controls.
+constexpr int kSnapModeLookupIntervalMs = 500;
+
+/// A deck counts as being moved by hand while its speed differs from the
+/// speed its tempo setting asks for by more than this (as a ratio).
+constexpr double kMovedSpeedTolerance = 0.001;
+/// The movement counts as over once the speed has been normal for this long.
+constexpr qint64 kSettleDelayMs = 80;
+
+/// Only the decks take part, not samplers or the preview deck.
+bool isPrimaryDeckGroup(const QString& group) {
+    static const QRegularExpression re(QStringLiteral("^\\[Channel\\d+\\]$"));
+    return re.match(group).hasMatch();
+}
 } // namespace
 
 PhraseControl::PhraseControl(const QString& group, UserSettingsPointer pConfig)
@@ -23,6 +55,17 @@ PhraseControl::PhraseControl(const QString& group, UserSettingsPointer pConfig)
             this,
             &PhraseControl::slotPreAlign);
     m_pPlay = std::make_unique<ControlProxy>(group, "play", this);
+
+    m_snapWindowSeconds = pConfig
+            ? pConfig->getValue(ConfigKey(kConfigGroup, QStringLiteral("SnapWindowMs")),
+                      kDefaultSnapWindowMs) /
+                    1000.0
+            : kDefaultSnapWindowMs / 1000.0;
+    m_snapClock.start();
+    if (isPrimaryDeckGroup(group)) {
+        connect(&m_snapTimer, &QTimer::timeout, this, &PhraseControl::slotSnapTimer);
+        m_snapTimer.start(kSnapModeLookupIntervalMs);
+    }
 }
 
 PhraseControl::~PhraseControl() = default;
@@ -88,10 +131,160 @@ void PhraseControl::slotPreAlign(double enginePosition) {
         return;
     }
 
-    // An ordinary seek, like a click on the overview: with quantize on and
-    // this deck playing, Mixxx keeps the beats in phase with the other deck.
-    seekAbs(position);
+    // An exact seek, not an ordinary one. With quantize on an ordinary seek
+    // of a playing deck is shifted afterwards to put its beats in phase with
+    // the other deck, by up to half a beat. At different tempos that would
+    // undo the alignment; at equal tempos, with the phrases on the beats, the
+    // exact position has the beats in phase anyway.
+    seekExact(position);
     if (pOtherBuffer->getSpeed() != 0.0 && !m_pPlay->toBool()) {
         m_pPlay->set(1.0);
     }
+}
+
+void PhraseControl::slotSnapTimer() {
+    if (!m_pSnapMode) {
+        // The mode control belongs to the skin controls, which are created
+        // after the decks. Look for it until it is there.
+        auto pSnapMode = std::make_unique<ControlProxy>(
+                kSkinGroup, kSnapControl, this, ControlFlag::NoWarnIfMissing);
+        if (!pSnapMode->valid()) {
+            return;
+        }
+        m_pSnapMode = std::move(pSnapMode);
+        m_pSnapMode->connectValueChanged(this, &PhraseControl::slotSnapModeChanged);
+        slotSnapModeChanged(m_pSnapMode->get());
+        return;
+    }
+    updateSnap(m_snapClock.elapsed());
+}
+
+void PhraseControl::slotSnapModeChanged(double enabled) {
+    // The timer only runs while the mode is on.
+    if (enabled > 0) {
+        m_bSnapArmed = true;
+        m_bSnapSettlePending = false;
+        m_snapTimer.start(kSnapIntervalMs);
+    } else {
+        m_snapTimer.stop();
+    }
+}
+
+// static
+mixxx::PhraseAlignment::Deck PhraseControl::alignmentDeck(EngineBuffer* pBuffer) {
+    mixxx::PhraseAlignment::Deck deck;
+    if (!pBuffer) {
+        return deck;
+    }
+    const TrackPointer pTrack = pBuffer->getLoadedTrack();
+    if (!pTrack) {
+        return deck;
+    }
+    const mixxx::audio::SampleRate sampleRate = pTrack->getSampleRate();
+    if (!sampleRate.isValid()) {
+        return deck;
+    }
+    deck.phrases = pTrack->getPhrases();
+    // The position the deck starts its next buffer with; a seek issued now
+    // takes effect at the start of that same buffer.
+    deck.position = pBuffer->getExactPlayPos();
+    deck.framesPerSecond = sampleRate.value() * pBuffer->getRateRatio();
+    return deck;
+}
+
+void PhraseControl::updateSnap(qint64 nowMs) {
+    EngineBuffer* pOwnBuffer = getEngineBuffer();
+    EngineMixer* pEngineMixer = getEngineMixer();
+    const auto standDown = [this]() {
+        m_bSnapArmed = true;
+        m_bSnapSettlePending = false;
+    };
+    // Only a playing deck snaps.
+    if (!pOwnBuffer || !pEngineMixer || !m_pPlay->toBool()) {
+        standDown();
+        return;
+    }
+    const mixxx::PhraseAlignment::Deck own = alignmentDeck(pOwnBuffer);
+    if (!own.isValid() || own.phrases.isEmpty()) {
+        standDown();
+        return;
+    }
+
+    // Is the deck being moved by hand? Scratching, or playing at another
+    // speed than its tempo setting asks for: that is the jog wheel nudging
+    // it, or the last of a scratch running out.
+    const bool scratching = pOwnBuffer->getScratching();
+    const bool moved = scratching ||
+            std::abs(pOwnBuffer->getSpeed() - pOwnBuffer->getRateRatio()) >
+                    kMovedSpeedTolerance;
+    if (moved) {
+        m_lastMovedMs = nowMs;
+    }
+
+    // The closest pair of one of our phrase starts and a phrase end of any
+    // other playing deck, over the whole of the tracks.
+    mixxx::PhraseAlignment::Match best;
+    mixxx::PhraseAlignment::Deck bestOther;
+    const int numDecks = static_cast<int>(
+            ControlObject::get(ConfigKey(QStringLiteral("[App]"), QStringLiteral("num_decks"))));
+    for (int i = 1; i <= numDecks; ++i) {
+        const QString group = QStringLiteral("[Channel%1]").arg(i);
+        if (group == getGroup()) {
+            continue;
+        }
+        EngineChannel* pChannel = pEngineMixer->getChannel(group);
+        EngineBuffer* pOtherBuffer = pChannel ? pChannel->getEngineBuffer() : nullptr;
+        if (!pOtherBuffer || pOtherBuffer->getSpeed() == 0.0) {
+            continue; // not playing: its phrase ends never arrive
+        }
+        const mixxx::PhraseAlignment::Deck other = alignmentDeck(pOtherBuffer);
+        const mixxx::PhraseAlignment::Match match =
+                mixxx::PhraseAlignment::closestStartToEnd(own, other);
+        if (match.isValid() &&
+                (!best.isValid() ||
+                        std::abs(match.offsetSeconds) < std::abs(best.offsetSeconds))) {
+            best = match;
+            bestOther = other;
+        }
+    }
+
+    if (!best.isValid() || std::abs(best.offsetSeconds) > m_snapWindowSeconds) {
+        standDown();
+        return;
+    }
+
+    // Inside the snap window of `best`.
+    if (scratching) {
+        // The platter is held: wait until it is let go.
+        m_bSnapSettlePending = true;
+        return;
+    }
+    if (moved) {
+        if (m_bSnapArmed) {
+            // Nudged into the window: snap at once, so it is felt and seen.
+            snapTo(own, bestOther, best);
+            m_bSnapArmed = false;
+        }
+        m_bSnapSettlePending = true;
+        return;
+    }
+    // The deck plays at its normal speed. If it was moved inside the window
+    // and the movement is over, put it exactly on the spot.
+    if (m_bSnapSettlePending && nowMs - m_lastMovedMs >= kSettleDelayMs) {
+        snapTo(own, bestOther, best);
+        m_bSnapArmed = false;
+        m_bSnapSettlePending = false;
+    }
+}
+
+void PhraseControl::snapTo(const mixxx::PhraseAlignment::Deck& own,
+        const mixxx::PhraseAlignment::Deck& other,
+        const mixxx::PhraseAlignment::Match& match) {
+    const mixxx::audio::FramePos position =
+            mixxx::PhraseAlignment::alignedPosition(own, other, match);
+    if (!position.isValid()) {
+        return;
+    }
+    // Exact, for the same reason as in slotPreAlign().
+    seekExact(position);
 }

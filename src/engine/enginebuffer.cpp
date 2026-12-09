@@ -246,7 +246,8 @@ EngineBuffer::EngineBuffer(const QString& group,
     addControl(m_pCueControl);
 
     // Controls that seek by the phrases of the track (fork feature)
-    addControl(new PhraseControl(group, pConfig));
+    m_pPhraseControl = new PhraseControl(group, pConfig);
+    addControl(m_pPhraseControl);
 
     connect(m_pLoopingControl,
             &LoopingControl::loopReset,

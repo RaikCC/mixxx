@@ -189,3 +189,37 @@ TEST_F(TrackDAOTest, phrasesPersistedAcrossReload) {
     EXPECT_EQ(mixxx::PhraseType::Breakdown, reloaded.at(0)->getType());
     EXPECT_EQ(start1, reloaded.at(0)->getStartPosition());
 }
+
+// A phrase may start in front of the track. Such a position has to survive
+// the database, including the one that the legacy position encoding reads as
+// "no position" (engine sample position -1).
+TEST_F(TrackDAOTest, phrasesInFrontOfTheTrackPersisted) {
+    const mixxx::FileInfo fileInfo(
+            QDir(QDir::tempPath()), QStringLiteral("track-with-early-phrases.mp3"));
+    TrackPointer pTrack = Track::newTemporary(mixxx::FileAccess(fileInfo));
+    pTrack->setDuration(135);
+
+    const auto start1 = mixxx::audio::FramePos(-5000);
+    const auto end1 = mixxx::audio::FramePos(-0.5); // engine sample position -1
+    const auto start2 = mixxx::audio::FramePos(-0.5);
+    const auto end2 = mixxx::audio::FramePos(4000);
+    pTrack->setPhrases({PhrasePointer(new Phrase(mixxx::PhraseType::Intro, start1, end1)),
+            PhrasePointer(new Phrase(mixxx::PhraseType::Groove, start2, end2))});
+
+    const TrackId trackId = internalCollection()->addTrack(pTrack, false);
+    ASSERT_TRUE(trackId.isValid());
+    pTrack.reset();
+    ASSERT_TRUE(GlobalTrackCacheLocker().isEmpty());
+
+    const TrackPointer pReloaded = internalCollection()->getTrackById(trackId);
+    ASSERT_TRUE(pReloaded);
+    const QList<PhrasePointer> reloaded = pReloaded->getPhrases();
+    ASSERT_EQ(2, reloaded.size());
+    EXPECT_EQ(start1, reloaded.at(0)->getStartPosition());
+    EXPECT_EQ(end2, reloaded.at(1)->getEndPosition());
+    // FramePos::toEngineSamplePos() moves exactly this one position by a
+    // ten-thousandth of a sample, so that the legacy encoding does not take
+    // it for "no position". It comes back that tiny bit off, but it comes back.
+    EXPECT_NEAR(end1.value(), reloaded.at(0)->getEndPosition().value(), 0.001);
+    EXPECT_NEAR(start2.value(), reloaded.at(1)->getStartPosition().value(), 0.001);
+}

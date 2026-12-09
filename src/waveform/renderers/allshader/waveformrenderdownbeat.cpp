@@ -15,10 +15,10 @@
 using namespace rendergraph;
 
 namespace {
-/// Width of a downbeat line in logical pixels. A regular beat line is 1 px, so
-/// the downbeat stays recognizable as part of the same grid but reads as the
-/// bar start at a glance.
-constexpr float kDownbeatLineWidth = 3.f;
+/// Width of a downbeat line in logical pixels. A regular beat line is 1 px;
+/// together with its own colour, 2 px are enough to read the downbeat as the
+/// bar start at a glance (the first version used 3 px, which was too heavy).
+constexpr float kDownbeatLineWidth = 2.f;
 
 /// Used when the skin does not provide a <DownbeatColor>. Matches the colour of
 /// the bar indicators in the toolbar so both read as the same feature.

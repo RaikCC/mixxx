@@ -35,6 +35,15 @@ class allshader::WaveformRenderMark : public ::WaveformRenderMarkBase,
 
     void update() override;
 
+    /// Keeps the ranges of saved loop cues away from the top and the bottom
+    /// of the waveform by the given number of pixels. Used while phrases are
+    /// shown, whose frames a loop range would otherwise cover (see
+    /// waveformwidget.cpp).
+    void setRangeInsets(float top, float bottom) {
+        m_rangeTopInset = top;
+        m_rangeBottomInset = bottom;
+    }
+
     bool isSubtreeBlocked() const override;
 
   public slots:
@@ -77,6 +86,9 @@ class allshader::WaveformRenderMark : public ::WaveformRenderMarkBase,
     void updateRangeNode(rendergraph::GeometryNode* pNode,
             const QRectF& rect,
             QColor color);
+
+    float m_rangeTopInset{0.f};
+    float m_rangeBottomInset{0.f};
 
     int m_beatsUntilMark;
     double m_timeUntilMark;

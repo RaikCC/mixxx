@@ -147,6 +147,15 @@
             <SetVariable name="ConfigKey">[Skin],edit_phrases</SetVariable>
           </Template>
 
+          <Template src="skins:LateNight/controls/button_2state.xml">
+            <SetVariable name="TooltipId">snap_phrases</SetVariable>
+            <SetVariable name="ObjectName">GuiToggleButton</SetVariable>
+            <SetVariable name="Size">40f,20f</SetVariable>
+            <SetVariable name="state_0_text">SNAP</SetVariable>
+            <SetVariable name="state_1_text">SNAP</SetVariable>
+            <SetVariable name="ConfigKey">[Skin],snap_phrases</SetVariable>
+          </Template>
+
         </Children>
       </WidgetGroup><!-- Phrases -->
 

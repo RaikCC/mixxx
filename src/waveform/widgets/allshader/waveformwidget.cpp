@@ -179,9 +179,14 @@ void WaveformWidget::paintGL() {
     // While phrases are shown, loops and ETA notes stay clear of the title
     // bars and of the bottom frame line, so the frames remain visible.
     const bool hasPhrases = m_pWaveformRenderPhrasesFrame->hasVisiblePhrases();
-    m_pWaveformRenderMarkRange->setVerticalInsets(
-            hasPhrases ? PhraseStyle::kTitleBarHeight : 0.f,
-            hasPhrases ? PhraseStyle::kFrameWidth + 1.f : 0.f);
+    const float loopTopInset = hasPhrases ? PhraseStyle::kTitleBarHeight : 0.f;
+    const float loopBottomInset = hasPhrases ? PhraseStyle::kLoopBottomInset : 0.f;
+    m_pWaveformRenderMarkRange->setVerticalInsets(loopTopInset, loopBottomInset);
+    // Saved loop cues are drawn by the mark renderers.
+    m_pWaveformRenderMark->setRangeInsets(loopTopInset, loopBottomInset);
+    if (m_pWaveformRenderMarkSlip) {
+        m_pWaveformRenderMarkSlip->setRangeInsets(loopTopInset, loopBottomInset);
+    }
     m_pWaveformRenderNotes->setTopInset(
             hasPhrases ? PhraseStyle::kTitleBarHeight : 0.f);
 

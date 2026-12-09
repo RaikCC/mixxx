@@ -466,6 +466,18 @@
                       <SizePolicy>me,me</SizePolicy>
                       <Children>
                         <Template src="skins:LateNight/waveforms_container.xml"/>
+                        <!-- The phrases of all decks on one time axis,
+                             directly below the waveforms. -->
+                        <PhraseTimeline>
+                          <TooltipId>phrase_timeline</TooltipId>
+                          <ObjectName>PhraseTimeline</ObjectName>
+                          <Size>100me,30f</Size>
+                          <BgColor><Variable name="BgColorWaveform_12"/></BgColor>
+                          <Connection>
+                            <ConfigKey>[Skin],show_phrases</ConfigKey>
+                            <BindProperty>visible</BindProperty>
+                          </Connection>
+                        </PhraseTimeline>
                       </Children>
                       <Connection>
                         <ConfigKey persist="true">[Skin],show_waveforms</ConfigKey>

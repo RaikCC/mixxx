@@ -1674,6 +1674,7 @@ add_library(
   src/waveform/renderers/waveformsignalcolors.cpp
   src/waveform/renderers/waveformwidgetrenderer.cpp
   src/waveform/sharedglcontext.cpp
+  src/waveform/phrasealignmentsnapshot.cpp
   src/waveform/visualplayposition.cpp
   src/waveform/visualsmanager.cpp
   src/waveform/vsyncthread.cpp
@@ -1700,6 +1701,7 @@ add_library(
   src/widget/wanalysislibrarytableview.cpp
   src/widget/wbasewidget.cpp
   src/widget/wbattery.cpp
+  src/widget/wphrasetimeline.cpp
   src/widget/wbeatspinbox.cpp
   src/widget/wcollapsiblegroupbox.cpp
   src/widget/wcolorpicker.cpp

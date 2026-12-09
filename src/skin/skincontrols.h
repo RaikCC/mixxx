@@ -22,4 +22,5 @@ class SkinControls {
     // Phrases (src/track/phrase.h): both switches are global, not per deck.
     ControlPushButton m_showPhrases;
     ControlPushButton m_editPhrases;
+    ControlPushButton m_snapPhrases;
 };

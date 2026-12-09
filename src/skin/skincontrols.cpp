@@ -51,6 +51,10 @@ SkinControls::SkinControls()
           // waveform does, so every session starts with it switched off.
           m_editPhrases(ConfigKey(kSkinGroup, QStringLiteral("edit_phrases")),
                   false,
+                  false),
+          // Phrase snap (see PhraseControl), remembered across restarts.
+          m_snapPhrases(ConfigKey(kSkinGroup, QStringLiteral("snap_phrases")),
+                  true,
                   false) {
     m_showEffectRack.setButtonMode(mixxx::control::ButtonMode::Toggle);
     m_showLibraryCoverArt.setButtonMode(mixxx::control::ButtonMode::Toggle);
@@ -66,6 +70,7 @@ SkinControls::SkinControls()
     m_showVinylControl.setButtonMode(mixxx::control::ButtonMode::Toggle);
     m_showPhrases.setButtonMode(mixxx::control::ButtonMode::Toggle);
     m_editPhrases.setButtonMode(mixxx::control::ButtonMode::Toggle);
+    m_snapPhrases.setButtonMode(mixxx::control::ButtonMode::Toggle);
 
     // Editing invisible phrases makes no sense: switching the edit mode on
     // shows them, hiding them ends the edit mode. valueChanged() is only

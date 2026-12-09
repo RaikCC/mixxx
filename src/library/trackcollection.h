@@ -159,6 +159,7 @@ class TrackCollection : public QObject,
     FRIEND_TEST(TrackDAOTest, bpmLockPreservedForTrackWithoutBeats);
     FRIEND_TEST(TrackDAOTest, etaNotesPersistedAcrossReload);
     FRIEND_TEST(TrackDAOTest, phrasesPersistedAcrossReload);
+    FRIEND_TEST(TrackDAOTest, phrasesInFrontOfTheTrackPersisted);
     TrackId addTrack(
             const TrackPointer& pTrack,
             bool unremove);

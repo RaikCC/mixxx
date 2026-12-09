@@ -2,6 +2,7 @@
 
 #include "control/controlobject.h"
 #include "control/pollingcontrolproxy.h"
+#include "engine/controls/phrasecontrol.h"
 #include "engine/enginebuffer.h"
 #include "test/mockedenginebackendtest.h"
 #include "track/beats.h"
@@ -57,6 +58,56 @@ class PhraseControlTest : public MockedEngineBackendTest {
     void preAlignDeck1(FramePos positionInPhrase) {
         ControlObject::set(ConfigKey(m_sGroup1, "phrase_prealign"),
                 positionInPhrase.toEngineSamplePos());
+        ProcessBuffer();
+    }
+
+    // --- phrase snap ---
+
+    PhraseControl* phraseControl1() {
+        return m_pChannel1->getEngineBuffer()->m_pPhraseControl;
+    }
+
+    /// Both decks playing: deck 2 heads for the end of its phrase at beat 32,
+    /// deck 1 for the start of its phrase at beat 64. Returns how much later
+    /// than deck 2 reaches its end deck 1 reaches its start, in seconds.
+    double offsetSeconds() {
+        const double sampleRate = m_pTrack1->getSampleRate().value();
+        const double seconds1 = (64 * m_beat1 - position(m_pChannel1).value()) / sampleRate;
+        const double seconds2 = (32 * m_beat2 - position(m_pChannel2).value()) / sampleRate;
+        return seconds1 - seconds2;
+    }
+
+    void setUpSnapDecks() {
+        m_pTrack2->setPhrases({makePhrase(m_beat2, 0, 32)});
+        m_pTrack1->setPhrases({makePhrase(m_beat1, 64, 96)});
+        seek(m_pChannel2, FramePos(4 * m_beat2));
+        ControlObject::set(ConfigKey(m_sGroup1, "play"), 1.0);
+        ControlObject::set(ConfigKey(m_sGroup2, "play"), 1.0);
+        ProcessBuffer();
+        ProcessBuffer();
+        phraseControl1()->setSnapWindowSeconds(0.15);
+    }
+
+    /// Puts deck 1 `seconds` behind the point where it would be lined up.
+    void placeDeck1(double seconds) {
+        const double sampleRate = m_pTrack1->getSampleRate().value();
+        const FramePos position2 = position(m_pChannel2);
+        const double seconds2 = (32 * m_beat2 - position2.value()) / sampleRate;
+        seek(m_pChannel1, FramePos(64 * m_beat1 - (seconds2 + seconds) * sampleRate));
+    }
+
+    /// One step with the jog wheel of deck 1 turning: the deck plays a
+    /// little faster than its tempo setting, as when it is nudged.
+    void stepWhileNudging(qint64 nowMs) {
+        ControlObject::set(ConfigKey(m_sGroup1, "jog"), 3.0);
+        ProcessBuffer();
+        phraseControl1()->updateSnap(nowMs);
+        ProcessBuffer();
+    }
+
+    /// One step with the hands off deck 1.
+    void step(qint64 nowMs) {
+        phraseControl1()->updateSnap(nowMs);
         ProcessBuffer();
     }
 
@@ -142,4 +193,101 @@ TEST_F(PhraseControlTest, PreAlign_StartsTheDeckIfTheOtherOneIsPlaying) {
     // exact position depends on how far the mocked engine has moved deck 2.
     EXPECT_GT(position(m_pChannel1).value(), 40 * m_beat1);
     EXPECT_LT(position(m_pChannel1).value(), 64 * m_beat1);
+}
+
+// With quantize on, an ordinary seek of a playing deck is shifted to match
+// the beat phase of the other deck. Pre-align must not be: at different
+// tempos that would move the phrase away from the phrase change again.
+TEST_F(PhraseControlTest, PreAlign_IsExactWithQuantizeOnAndBothDecksPlaying) {
+    ControlObject::set(ConfigKey(m_sGroup1, "quantize"), 1.0);
+    ControlObject::set(ConfigKey(m_sGroup2, "quantize"), 1.0);
+    m_pTrack2->setPhrases({makePhrase(m_beat2, 0, 32)});
+    m_pTrack1->setPhrases({makePhrase(m_beat1, 64, 96)});
+    // Off the beat on purpose, so a phase correction would be visible.
+    seek(m_pChannel2, FramePos(4.3 * m_beat2));
+    seek(m_pChannel1, FramePos(10.1 * m_beat1));
+    ControlObject::set(ConfigKey(m_sGroup1, "play"), 1.0);
+    ControlObject::set(ConfigKey(m_sGroup2, "play"), 1.0);
+    ProcessBuffer();
+    ProcessBuffer();
+
+    preAlignDeck1(FramePos(64 * m_beat1));
+    ProcessBuffer();
+
+    // Both decks play at their normal speed, so they are the same number of
+    // seconds away from their targets, now and for as long as they play.
+    const double sampleRate = m_pTrack1->getSampleRate().value();
+    const double seconds1 = (64 * m_beat1 - position(m_pChannel1).value()) / sampleRate;
+    const double seconds2 = (32 * m_beat2 - position(m_pChannel2).value()) / sampleRate;
+    EXPECT_GT(seconds2, 0.0);
+    EXPECT_NEAR(seconds2, seconds1, 0.001);
+}
+
+TEST_F(PhraseControlTest, Snap_DeckThatJustPlaysNeverSnaps) {
+    setUpSnapDecks();
+    // Inside the window, but nobody moves the deck.
+    placeDeck1(0.1);
+    const double before = offsetSeconds();
+    for (qint64 now = 0; now < 2000; now += 20) {
+        step(now);
+    }
+    EXPECT_NEAR(before, offsetSeconds(), 0.005);
+    EXPECT_GT(std::abs(offsetSeconds()), 0.05);
+}
+
+TEST_F(PhraseControlTest, Snap_NudgedIntoTheWindowSnapsAndSettlesExactly) {
+    setUpSnapDecks();
+    // Outside the window first, so the snap is armed.
+    placeDeck1(0.4);
+    step(0);
+    EXPECT_GT(std::abs(offsetSeconds()), 0.3);
+
+    // Inside the window while being nudged: snaps at once.
+    placeDeck1(0.1);
+    stepWhileNudging(100);
+    EXPECT_LT(std::abs(offsetSeconds()), 0.03);
+
+    // Still nudging: the deck is free to move on, it is not pulled back on
+    // every step.
+    for (qint64 now = 120; now < 300; now += 20) {
+        stepWhileNudging(now);
+    }
+    EXPECT_GT(std::abs(offsetSeconds()), 0.001);
+    EXPECT_LT(std::abs(offsetSeconds()), 0.15);
+
+    // The hand leaves the wheel: once the speed is normal again, the deck is
+    // put exactly on the spot.
+    for (qint64 now = 300; now < 3000; now += 20) {
+        step(now);
+    }
+    EXPECT_NEAR(0.0, offsetSeconds(), 0.001);
+}
+
+TEST_F(PhraseControlTest, Snap_NudgingOutsideTheWindowDoesNothing) {
+    setUpSnapDecks();
+    placeDeck1(1.0);
+    for (qint64 now = 0; now < 200; now += 20) {
+        stepWhileNudging(now);
+    }
+    for (qint64 now = 200; now < 2000; now += 20) {
+        step(now);
+    }
+    EXPECT_GT(std::abs(offsetSeconds()), 0.5);
+}
+
+TEST_F(PhraseControlTest, Snap_OnlyAPlayingDeckSnaps) {
+    setUpSnapDecks();
+    placeDeck1(0.4);
+    step(0);
+    placeDeck1(0.1);
+    ControlObject::set(ConfigKey(m_sGroup1, "play"), 0.0);
+    ProcessBuffer();
+    ProcessBuffer();
+    const double before = position(m_pChannel1).value();
+    for (qint64 now = 20; now < 400; now += 20) {
+        phraseControl1()->updateSnap(now);
+    }
+    ProcessBuffer();
+    // The stopped deck stays where it is.
+    EXPECT_NEAR(before, position(m_pChannel1).value(), 1.0);
 }

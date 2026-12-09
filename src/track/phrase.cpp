@@ -1,6 +1,7 @@
 #include "track/phrase.h"
 
 #include <algorithm>
+#include <cmath>
 #include <iterator>
 
 #include "moc_phrase.cpp"
@@ -69,6 +70,10 @@ PhraseType phraseTypeFromInt(int value, bool* pOk) {
         *pOk = ok;
     }
     return ok ? static_cast<PhraseType>(value) : PhraseType::Intro;
+}
+
+PhraseType phraseTypeForNewPhrase(PhraseType lastType) {
+    return lastType == PhraseType::Drop ? PhraseType::Groove : lastType;
 }
 
 QString phraseTypeName(PhraseType type) {
@@ -162,6 +167,13 @@ audio::FramePos nextBoundary(const QList<PhrasePointer>& phrases,
     return boundary;
 }
 
+audio::FramePos earliestStart(audio::FramePos trackEnd) {
+    if (!trackEnd.isValid() || trackEnd <= audio::kStartFramePos) {
+        return audio::kStartFramePos;
+    }
+    return audio::kStartFramePos - (trackEnd - audio::kStartFramePos);
+}
+
 Range freeSpaceAround(const QList<PhrasePointer>& phrases,
         const Phrase* pIgnore,
         Range range,
@@ -169,7 +181,7 @@ Range freeSpaceAround(const QList<PhrasePointer>& phrases,
     if (!range.isValid()) {
         return {};
     }
-    audio::FramePos lower = std::min(audio::kStartFramePos, range.start);
+    audio::FramePos lower = std::min(earliestStart(trackEnd), range.start);
     // A phrase that already reaches past the end of the track (e.g. after the
     // file was replaced by a shorter one) keeps the room it occupies.
     audio::FramePos upper = trackEnd.isValid() ? std::max(trackEnd, range.end) : range.end;
@@ -196,7 +208,7 @@ Range placeNew(const QList<PhrasePointer>& phrases,
         audio::FramePos trackEnd,
         audio::FrameDiff_t minLengthFrames) {
     if (!startPosition.isValid() || !desiredEnd.isValid() || !trackEnd.isValid() ||
-            startPosition < audio::kStartFramePos || startPosition >= trackEnd) {
+            startPosition < earliestStart(trackEnd) || startPosition >= trackEnd) {
         return {};
     }
     audio::FramePos upper = trackEnd;
@@ -287,6 +299,81 @@ audio::FramePos phrasePreAlignPosition(audio::FramePos ownTarget,
     const double seconds = (otherBoundary - otherPosition) / otherFramesPerSecond;
     return ownTarget - seconds * ownFramesPerSecond;
 }
+
+namespace PhraseAlignment {
+
+Match closestStartToEnd(const Deck& own, const Deck& other) {
+    Match best;
+    if (!own.isValid() || !other.isValid()) {
+        return best;
+    }
+    double bestDistance = 0.0;
+    for (const auto& pEndPhrase : other.phrases) {
+        const double endSeconds = other.secondsUntil(pEndPhrase->getEndPosition());
+        if (endSeconds <= 0.0) {
+            continue; // already passed, nothing can be lined up with it any more
+        }
+        for (const auto& pStartPhrase : own.phrases) {
+            const double offset =
+                    own.secondsUntil(pStartPhrase->getStartPosition()) - endSeconds;
+            const double distance = std::abs(offset);
+            if (!best.isValid() || distance < bestDistance) {
+                best.pStartPhrase = pStartPhrase;
+                best.pEndPhrase = pEndPhrase;
+                best.offsetSeconds = offset;
+                bestDistance = distance;
+            }
+        }
+    }
+    return best;
+}
+
+audio::FramePos alignedPosition(const Deck& own, const Deck& other, const Match& match) {
+    if (!own.isValid() || !other.isValid() || !match.isValid()) {
+        return {};
+    }
+    return phrasePreAlignPosition(match.pStartPhrase->getStartPosition(),
+            own.framesPerSecond,
+            other.position,
+            match.pEndPhrase->getEndPosition(),
+            other.framesPerSecond);
+}
+
+namespace {
+// Adds the pairs in which a phrase of `ends` ends where a phrase of `starts`
+// starts.
+void collectEndsOnStarts(const Deck& ends,
+        const Deck& starts,
+        double toleranceSeconds,
+        QSet<const Phrase*>* pPhrasesOfEnds,
+        QSet<const Phrase*>* pPhrasesOfStarts) {
+    for (const auto& pEndPhrase : ends.phrases) {
+        const double endSeconds = ends.secondsUntil(pEndPhrase->getEndPosition());
+        for (const auto& pStartPhrase : starts.phrases) {
+            const double startSeconds =
+                    starts.secondsUntil(pStartPhrase->getStartPosition());
+            if (std::abs(startSeconds - endSeconds) <= toleranceSeconds) {
+                pPhrasesOfEnds->insert(pEndPhrase.get());
+                pPhrasesOfStarts->insert(pStartPhrase.get());
+            }
+        }
+    }
+}
+} // namespace
+
+void collectCoinciding(const Deck& a,
+        const Deck& b,
+        double toleranceSeconds,
+        QSet<const Phrase*>* pPhrasesOfA,
+        QSet<const Phrase*>* pPhrasesOfB) {
+    if (!a.isValid() || !b.isValid() || !pPhrasesOfA || !pPhrasesOfB) {
+        return;
+    }
+    collectEndsOnStarts(a, b, toleranceSeconds, pPhrasesOfA, pPhrasesOfB);
+    collectEndsOnStarts(b, a, toleranceSeconds, pPhrasesOfB, pPhrasesOfA);
+}
+
+} // namespace PhraseAlignment
 
 } // namespace mixxx
 

@@ -104,14 +104,15 @@ class WWaveformViewer : public WWidget, public TrackDropTarget {
     bool m_bDraggingNote{false};
 
     // Phrases (src/track/phrase.h). Both switches are global: they apply to
-    // the waveforms of all decks. While the edit mode is on, a double click
-    // places a phrase (instead of an ETA note), the title bar of a phrase
-    // moves it and its two ends resize it. Everywhere else on the waveform a
-    // press still scratches, so the track can be scrolled as usual.
+    // the waveforms of all decks. While the edit mode is on, the mouse only
+    // edits phrases on the waveform: a double click places a phrase (instead
+    // of an ETA note), dragging a phrase moves it - anywhere on it, over its
+    // whole height - and dragging one of its two ends resizes it. The mouse
+    // no longer scratches or bends the track, so a slip of the hand cannot
+    // move it.
     enum class PhraseZone {
         None,
-        Body,
-        TitleBar,
+        Body, // moves the phrase
         StartEdge,
         EndEdge,
     };
@@ -130,8 +131,8 @@ class WWaveformViewer : public WWidget, public TrackDropTarget {
     PhrasePointer m_pPressedPhrase;
     PhraseZone m_pressedPhraseZone{PhraseZone::None};
     bool m_bDraggingPhrase{false};
-    // Distance from the start of the phrase to the point its title bar was
-    // grabbed at, so the phrase does not jump under the cursor.
+    // Distance from the start of the phrase to the point it was grabbed at,
+    // so the phrase does not jump under the cursor.
     mixxx::audio::FrameDiff_t m_phraseGrabOffset{0};
     static mixxx::PhraseType s_lastPhraseType;
 
@@ -167,11 +168,11 @@ class WWaveformViewer : public WWidget, public TrackDropTarget {
     // second if the track has no beatgrid.
     mixxx::audio::FrameDiff_t minPhraseLengthFrames(
             const TrackPointer& pTrack, mixxx::audio::FramePos position) const;
-    void createPhraseAt(const QPoint& widgetPos, const QPoint& globalPos);
+    void createPhraseAt(const QPoint& widgetPos);
     void dragPressedPhraseTo(const QPoint& widgetPos);
-    // The menu with the 14 types (and "Delete"). Dismissing it for a phrase
-    // that was just placed discards that phrase again.
-    void showPhraseMenu(const PhrasePointer& pPhrase, bool isNew, const QPoint& globalPos);
-    // Sets the resize/move cursor while hovering a handle in edit mode.
+    // The menu of an existing phrase: the 14 types and "Delete".
+    void showPhraseMenu(const PhrasePointer& pPhrase, const QPoint& globalPos);
+    // Sets the move or resize cursor while hovering a phrase in edit mode.
     void updatePhraseHoverCursor(const QPoint& pos);
+    static Qt::CursorShape cursorForPhraseZone(PhraseZone zone);
 };

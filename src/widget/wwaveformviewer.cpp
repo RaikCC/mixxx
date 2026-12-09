@@ -24,8 +24,9 @@
 #include "widget/wglwidget.h"
 #include "widget/wnotemenupopup.h"
 
-// The type a newly placed phrase is shown in until the menu assigns one: the
-// type that was chosen last, on any deck.
+// The type that was chosen last, on any deck: the type of the phrase placed
+// last, or the one picked last in the menu. The next new phrase starts from
+// it (see mixxx::phraseTypeForNewPhrase). Intro after a start.
 mixxx::PhraseType WWaveformViewer::s_lastPhraseType = mixxx::PhraseType::Intro;
 
 WWaveformViewer::WWaveformViewer(
@@ -145,14 +146,13 @@ void WWaveformViewer::mousePressEvent(QMouseEvent* event) {
                 return;
             }
         }
-        // In phrase edit mode the title bar and the two ends of a phrase are
-        // handles: pressing one arms moving or resizing the phrase instead of
-        // scratching. The rest of the waveform scratches as usual.
+        // In phrase edit mode a press on a phrase arms moving it, over its
+        // whole height, or resizing it at one of its two ends. Outside of
+        // phrases the waveform does nothing in edit mode: the mouse edits
+        // phrases there and must not move the track by accident.
         if (isPhraseEditingActive()) {
             const PhraseHit hit = phraseAtPoint(event->pos());
-            if (hit.zone == PhraseZone::TitleBar ||
-                    hit.zone == PhraseZone::StartEdge ||
-                    hit.zone == PhraseZone::EndEdge) {
+            if (hit.pPhrase) {
                 m_pPressedPhrase = hit.pPhrase;
                 m_pressedPhraseZone = hit.zone;
                 m_bDraggingPhrase = false;
@@ -160,11 +160,9 @@ void WWaveformViewer::mousePressEvent(QMouseEvent* event) {
                 m_phraseGrabOffset = pressed.isValid()
                         ? pressed - hit.pPhrase->getStartPosition()
                         : 0;
-                setCursor(hit.zone == PhraseZone::TitleBar
-                                ? Qt::ClosedHandCursor
-                                : Qt::SizeHorCursor);
-                return;
+                setCursor(cursorForPhraseZone(hit.zone));
             }
+            return;
         }
         // If we are pitch-bending then disable and reset because the two
         // shouldn't be used at once.
@@ -191,6 +189,10 @@ void WWaveformViewer::mousePressEvent(QMouseEvent* event) {
                 m_pCueMenuPopup->popup(event->globalPos());
 #endif
             }
+        } else if (isPhraseEditingActive()) {
+            // No pitch bend by dragging either; a right-click still opens the
+            // menu of a phrase (on release).
+            return;
         } else {
             // If we are scratching then disable and reset because the two shouldn't
             // be used at once.
@@ -234,14 +236,14 @@ void WWaveformViewer::mouseDoubleClickEvent(QMouseEvent* event) {
     const QPoint globalPos = event->globalPos();
 #endif
     // In phrase edit mode a double click belongs to the phrases: on a phrase
-    // it opens the type menu, on free waveform it places a new phrase. This
-    // also works while the deck is playing.
+    // it opens the menu (type, delete), on free waveform it places a new
+    // phrase. This also works while the deck is playing.
     if (isPhraseEditingActive()) {
         const PhraseHit hit = phraseAtPoint(event->pos());
         if (hit.pPhrase) {
-            showPhraseMenu(hit.pPhrase, /*isNew=*/false, globalPos);
+            showPhraseMenu(hit.pPhrase, globalPos);
         } else {
-            createPhraseAt(event->pos(), globalPos);
+            createPhraseAt(event->pos());
         }
         return;
     }
@@ -422,9 +424,9 @@ void WWaveformViewer::mouseReleaseEvent(QMouseEvent* event) {
         const PhraseHit hit = phraseAtPoint(event->pos());
         if (hit.pPhrase) {
 #if QT_VERSION >= QT_VERSION_CHECK(6, 0, 0)
-            showPhraseMenu(hit.pPhrase, /*isNew=*/false, event->globalPosition().toPoint());
+            showPhraseMenu(hit.pPhrase, event->globalPosition().toPoint());
 #else
-            showPhraseMenu(hit.pPhrase, /*isNew=*/false, event->globalPos());
+            showPhraseMenu(hit.pPhrase, event->globalPos());
 #endif
             return;
         }
@@ -713,8 +715,6 @@ WWaveformViewer::PhraseHit WWaveformViewer::phraseAtPoint(const QPoint& pos) con
             hit.zone = PhraseZone::StartEdge;
         } else if (x >= x1 - edge) {
             hit.zone = PhraseZone::EndEdge;
-        } else if (pos.y() < PhraseStyle::kTitleBarHeight) {
-            hit.zone = PhraseZone::TitleBar;
         } else {
             hit.zone = PhraseZone::Body;
         }
@@ -728,20 +728,27 @@ void WWaveformViewer::updatePhraseHoverCursor(const QPoint& pos) {
     if (isPhraseEditingActive()) {
         zone = phraseAtPoint(pos).zone;
     }
+    if (zone != PhraseZone::None) {
+        setCursor(cursorForPhraseZone(zone));
+    } else if (cursor().shape() == cursorForPhraseZone(PhraseZone::Body) ||
+            cursor().shape() == cursorForPhraseZone(PhraseZone::StartEdge)) {
+        setCursor(Qt::ArrowCursor);
+    }
+}
+
+// static
+Qt::CursorShape WWaveformViewer::cursorForPhraseZone(PhraseZone zone) {
     switch (zone) {
+    case PhraseZone::Body:
+        // Left-right double arrow: the phrase can be moved along the track.
+        return Qt::SizeHorCursor;
     case PhraseZone::StartEdge:
     case PhraseZone::EndEdge:
-        setCursor(Qt::SizeHorCursor);
-        break;
-    case PhraseZone::TitleBar:
-        setCursor(Qt::OpenHandCursor);
-        break;
+        // A different shape, so resizing can be told from moving: the
+        // double arrow with a bar in the middle.
+        return Qt::SplitHCursor;
     default:
-        if (cursor().shape() == Qt::SizeHorCursor ||
-                cursor().shape() == Qt::OpenHandCursor) {
-            setCursor(Qt::ArrowCursor);
-        }
-        break;
+        return Qt::ArrowCursor;
     }
 }
 
@@ -758,7 +765,7 @@ mixxx::audio::FrameDiff_t WWaveformViewer::minPhraseLengthFrames(
     return pTrack->getSampleRate().value() * 0.5;
 }
 
-void WWaveformViewer::createPhraseAt(const QPoint& widgetPos, const QPoint& globalPos) {
+void WWaveformViewer::createPhraseAt(const QPoint& widgetPos) {
     if (!m_waveformWidget) {
         return;
     }
@@ -766,8 +773,11 @@ void WWaveformViewer::createPhraseAt(const QPoint& widgetPos, const QPoint& glob
     if (!pTrack) {
         return;
     }
-    // Clamped to the track and, with quantize on, snapped to the closest beat.
-    const mixxx::audio::FramePos start = framePosFromMouse(widgetPos);
+    // With quantize on, snapped to the closest beat. Not clamped to the start
+    // of the track: a phrase may begin in front of it (the beatgrid continues
+    // there), PhraseLayout sets the limit.
+    const mixxx::audio::FramePos start =
+            quantizedFramePos(rawFramePosFromMouse(widgetPos));
     if (!start.isValid()) {
         return;
     }
@@ -785,11 +795,13 @@ void WWaveformViewer::createPhraseAt(const QPoint& widgetPos, const QPoint& glob
     if (!range.isValid()) {
         return;
     }
-    // Shown in the type that was chosen last until the menu assigns one.
-    auto pPhrase = PhrasePointer(new Phrase(s_lastPhraseType, range.start, range.end));
-    phrases.append(pPhrase);
+    // No menu: the phrase gets its type by rule (the type chosen last, a
+    // groove after a drop, an intro for the first one after a start) and is
+    // there at once. If the type is not right, it is changed afterwards.
+    const mixxx::PhraseType type = mixxx::phraseTypeForNewPhrase(s_lastPhraseType);
+    s_lastPhraseType = type;
+    phrases.append(PhrasePointer(new Phrase(type, range.start, range.end)));
     pTrack->setPhrases(phrases);
-    showPhraseMenu(pPhrase, /*isNew=*/true, globalPos);
 }
 
 void WWaveformViewer::dragPressedPhraseTo(const QPoint& widgetPos) {
@@ -814,7 +826,7 @@ void WWaveformViewer::dragPressedPhraseTo(const QPoint& widgetPos) {
     // phrases, so phrases never overlap.
     mixxx::PhraseLayout::Range range;
     switch (m_pressedPhraseZone) {
-    case PhraseZone::TitleBar:
+    case PhraseZone::Body:
         range = mixxx::PhraseLayout::move(phrases,
                 phrase,
                 quantizedFramePos(mousePos - m_phraseGrabOffset),
@@ -843,7 +855,7 @@ void WWaveformViewer::dragPressedPhraseTo(const QPoint& widgetPos) {
 }
 
 void WWaveformViewer::showPhraseMenu(
-        const PhrasePointer& pPhrase, bool isNew, const QPoint& globalPos) {
+        const PhrasePointer& pPhrase, const QPoint& globalPos) {
     if (!m_waveformWidget || !pPhrase) {
         return;
     }
@@ -860,36 +872,28 @@ void WWaveformViewer::showPhraseMenu(
         QPixmap swatch(12, 12);
         swatch.fill(PhraseStyle::color(type));
         QAction* pAction = menu.addAction(QIcon(swatch), mixxx::phraseTypeName(type));
-        if (!isNew && type == pPhrase->getType()) {
+        if (type == pPhrase->getType()) {
             QFont font = pAction->font();
             font.setBold(true);
             pAction->setFont(font);
         }
         typeActions.insert(pAction, type);
     }
-    QAction* pDelete = nullptr;
-    if (!isNew) {
-        menu.addSeparator();
-        pDelete = menu.addAction(tr("Delete phrase"));
-    }
+    menu.addSeparator();
+    QAction* pDelete = menu.addAction(tr("Delete phrase"));
 
     QAction* pChosen = menu.exec(globalPos);
 
-    const auto removePhrase = [&]() {
+    if (pChosen && typeActions.contains(pChosen)) {
+        const mixxx::PhraseType type = typeActions.value(pChosen);
+        pPhrase->setType(type);
+        // The type chosen here is the one the next new phrase starts from.
+        s_lastPhraseType = type;
+    } else if (pChosen && pChosen == pDelete) {
         QList<PhrasePointer> phrases = pTrack->getPhrases();
         if (phrases.removeAll(pPhrase) > 0) {
             pTrack->setPhrases(phrases);
         }
-    };
-    if (pChosen && typeActions.contains(pChosen)) {
-        const mixxx::PhraseType type = typeActions.value(pChosen);
-        pPhrase->setType(type);
-        s_lastPhraseType = type;
-    } else if (pChosen && pChosen == pDelete) {
-        removePhrase();
-    } else if (isNew) {
-        // Dismissed without choosing a type: the phrase was not wanted.
-        removePhrase();
     }
 }
 

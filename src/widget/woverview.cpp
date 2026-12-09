@@ -1006,6 +1006,8 @@ void WOverview::drawPhrases(QPainter* pPainter, const float offset, const float 
         return;
     }
     const mixxx::BeatsPointer pBeats = m_pCurrentTrack->getBeats();
+    // Where the track ends, in pixels behind `offset`.
+    const qreal trackSamplesPixels = getTrackSamples() * gain;
 
     PainterScope painterScope(pPainter);
     QFont font = pPainter->font();
@@ -1027,17 +1029,43 @@ void WOverview::drawPhrases(QPainter* pPainter, const float offset, const float 
         const mixxx::PhraseType type = pPhrase->getType();
         const QColor color = PhraseStyle::color(type);
 
-        // The frame is a 1 px line drawn just inside the range, so the frames
-        // of two adjoining phrases sit side by side in their two colours.
+        // Only a strip along the top and one along the bottom: the waveform
+        // itself stays fully visible. The strips stop a pixel short of the end
+        // of the phrase, so adjoining phrases of the same type stay apart.
+        const qreal strip = PhraseStyle::kOverviewStripHeight * m_scaleFactor;
+        const qreal stripEnd = std::max(start + 1.0, end - PhraseStyle::kOverviewStripGap);
         const QRectF rect = m_orientation == Qt::Horizontal
                 ? QRectF(QPointF(start, 0.0), QPointF(end, height()))
                 : QRectF(QPointF(0.0, start), QPointF(width(), end));
-        QColor tint = color;
-        tint.setAlphaF(PhraseStyle::kOverviewTintAlpha);
-        pPainter->fillRect(rect, tint);
-        pPainter->setPen(QPen(color, 1.0));
-        pPainter->setBrush(Qt::NoBrush);
-        pPainter->drawRect(rect.adjusted(0.5, 0.5, -0.5, -0.5));
+        if (m_orientation == Qt::Horizontal) {
+            pPainter->fillRect(
+                    QRectF(QPointF(start, 0.0), QPointF(stripEnd, strip)), color);
+            pPainter->fillRect(QRectF(QPointF(start, height() - strip),
+                                       QPointF(stripEnd, height())),
+                    color);
+            // Hinted dividers: a short line down from the top where the
+            // phrase starts and one up from the bottom where it ends, each a
+            // quarter of the height. A phrase that starts in front of the
+            // track or ends behind it has no divider there.
+            const qreal tick = PhraseStyle::kOverviewTickFraction * height();
+            const qreal tickWidth = std::max<qreal>(1.0, m_scaleFactor);
+            if (start >= offset - 0.5) {
+                pPainter->fillRect(QRectF(start, 0.0, tickWidth, tick), color);
+            }
+            if (end <= offset + trackSamplesPixels + 0.5) {
+                pPainter->fillRect(QRectF(stripEnd - tickWidth,
+                                           height() - tick,
+                                           tickWidth,
+                                           tick),
+                        color);
+            }
+        } else {
+            pPainter->fillRect(
+                    QRectF(QPointF(0.0, start), QPointF(strip, stripEnd)), color);
+            pPainter->fillRect(QRectF(QPointF(width() - strip, start),
+                                       QPointF(width(), stripEnd)),
+                    color);
+        }
 
         if (m_orientation != Qt::Horizontal) {
             continue;
@@ -1060,7 +1088,7 @@ void WOverview::drawPhrases(QPainter* pPainter, const float offset, const float 
             continue;
         }
         const QRectF textRect(rect.left() + 1.0,
-                1.0,
+                strip + 1.0,
                 metrics.horizontalAdvance(text) + 2.0 * textPadding,
                 metrics.height());
         // A dark backdrop keeps the text readable on any waveform colour.
@@ -1162,10 +1190,13 @@ void WOverview::drawMarks(QPainter* pPainter, const float offset, const float ga
                     0.0f,
                     static_cast<float>(width()));
 
+            // While phrases are shown a saved loop stays between their top
+            // and bottom strips, like the active loop in drawRangeMarks().
+            const qreal inset = hasVisiblePhrases() ? PhraseStyle::kOverviewLoopInset : 0.0;
             if (m_orientation == Qt::Horizontal) {
-                rect.setCoords(markPosition, 0, markEndPosition, height());
+                rect.setCoords(markPosition, inset, markEndPosition, height() - inset);
             } else {
-                rect.setCoords(0, markPosition, width(), markEndPosition);
+                rect.setCoords(inset, markPosition, width() - inset, markEndPosition);
             }
         }
 

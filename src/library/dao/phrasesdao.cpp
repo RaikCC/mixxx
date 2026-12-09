@@ -16,12 +16,13 @@ const mixxx::Logger kLogger = mixxx::Logger("PhrasesDAO");
 
 PhrasePointer phraseFromRow(const QSqlRecord& row) {
     const auto id = DbId(row.value(row.indexOf("id")));
-    const auto startPosition =
-            mixxx::audio::FramePos::fromEngineSamplePosMaybeInvalid(
-                    row.value(row.indexOf("position")).toDouble());
-    const auto endPosition =
-            mixxx::audio::FramePos::fromEngineSamplePosMaybeInvalid(
-                    row.value(row.indexOf("end_position")).toDouble());
+    // Not fromEngineSamplePosMaybeInvalid(): that reads the legacy "-1" as
+    // "no position". A phrase may start in front of the track, so -1 is a
+    // position like any other here.
+    const auto startPosition = mixxx::audio::FramePos::fromEngineSamplePos(
+            row.value(row.indexOf("position")).toDouble());
+    const auto endPosition = mixxx::audio::FramePos::fromEngineSamplePos(
+            row.value(row.indexOf("end_position")).toDouble());
     if (!startPosition.isValid() || !endPosition.isValid() ||
             startPosition >= endPosition) {
         kLogger.warning()
@@ -133,9 +134,9 @@ bool PhrasesDAO::savePhrase(TrackId trackId, Phrase* pPhrase) const {
     query.bindValue(":track_id", trackId.toVariant());
     query.bindValue(":type", static_cast<int>(pPhrase->getType()));
     query.bindValue(":position",
-            pPhrase->getStartPosition().toEngineSamplePosMaybeInvalid());
+            pPhrase->getStartPosition().toEngineSamplePos());
     query.bindValue(":end_position",
-            pPhrase->getEndPosition().toEngineSamplePosMaybeInvalid());
+            pPhrase->getEndPosition().toEngineSamplePos());
     query.bindValue(":source", static_cast<int>(pPhrase->getSource()));
     if (!query.exec()) {
         LOG_FAILED_QUERY(query);

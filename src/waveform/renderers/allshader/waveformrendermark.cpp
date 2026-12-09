@@ -374,10 +374,16 @@ void allshader::WaveformRenderMark::update() {
                     m_pRangeNodesParent->appendChildNode(std::move(pNode));
                 }
 
+                const float breadth = m_waveformRenderer->getBreadth();
+                // The insets only apply while there is room for them.
+                const bool inset = breadth > 2.f * (m_rangeTopInset + m_rangeBottomInset);
                 updateRangeNode(pRangeChild,
-                        QRectF(QPointF(roundToPixel(currentMarkPos), 0.f),
+                        QRectF(QPointF(roundToPixel(currentMarkPos),
+                                       inset ? m_rangeTopInset : 0.f),
                                 QPointF(roundToPixel(currentMarkEndPos),
-                                        roundToPixel(m_waveformRenderer->getBreadth()))),
+                                        roundToPixel(inset
+                                                        ? breadth - m_rangeBottomInset
+                                                        : breadth))),
                         color);
 
                 visible = true;

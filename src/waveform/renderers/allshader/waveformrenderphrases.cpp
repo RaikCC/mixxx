@@ -21,6 +21,7 @@
 #include "track/phrase.h"
 #include "track/track.h"
 #include "util/roundtopixel.h"
+#include "waveform/phrasealignmentsnapshot.h"
 #include "waveform/phrasestyle.h"
 #include "waveform/renderers/waveformwidgetrenderer.h"
 
@@ -81,8 +82,9 @@ namespace {
 
 constexpr int kVerticesPerRect = 6; // 2 triangles
 
-// Frame layer: the four sides of the frame plus the title bar.
-constexpr int kFrameRectsPerPhrase = 5;
+// Frame layer: the title bar, the four sides of the frame and the four sides
+// of the glow of a highlighted phrase.
+constexpr int kFrameRectsPerPhrase = 9;
 
 // Horizontal padding of the text inside its dark backdrop, and the distance
 // the backdrop keeps from the frame.
@@ -230,6 +232,12 @@ void WaveformRenderPhrases::updateFrame(const TrackPointer& pTrack, bool editMod
     RGBAVertexUpdater vertexUpdater{
             m_pRectsNode->geometry().vertexDataAs<Geometry::RGBAColoredPoint2D>()};
 
+    // Phrases that end where a phrase of another deck starts, or start where
+    // one ends, get a pulsing glow. The same set and the same pulse as on the
+    // phrase timeline.
+    const PhraseAlignmentSnapshot::Snapshot& alignment = PhraseAlignmentSnapshot::get();
+    const float pulse = PhraseAlignmentSnapshot::pulse();
+
     int slotIndex = 0;
     for (const auto& pPhrase : phrases) {
         const mixxx::PhraseType type = pPhrase->getType();
@@ -257,7 +265,14 @@ void WaveformRenderPhrases::updateFrame(const TrackPointer& pTrack, bool editMod
             continue;
         }
 
-        const QVector4D frameColor = rgba(PhraseStyle::color(type), 1.f);
+        const bool coinciding = alignment.isCoinciding(pPhrase.get());
+        // A highlighted frame swings between its colour and a much lighter
+        // shade of it.
+        const QVector4D frameColor = coinciding
+                ? rgba(PhraseStyle::color(type).lighter(
+                                  100 + static_cast<int>(40.f + 80.f * pulse)),
+                          1.f)
+                : rgba(PhraseStyle::color(type), 1.f);
         // The part of the phrase that is on screen. The top and bottom sides
         // are clipped to it; the left and right sides are only drawn while
         // they are on screen themselves.
@@ -266,20 +281,40 @@ void WaveformRenderPhrases::updateFrame(const TrackPointer& pTrack, bool editMod
         // A phrase narrower than two frame widths collapses into one bar.
         const float side = std::min(frame, (x1 - x0) / 2.f);
 
-        // title bar (edit mode only): the handle that moves the phrase
-        if (editMode) {
-            vertexUpdater.addRectangle({left, 0.f},
-                    {right, std::min(PhraseStyle::kTitleBarHeight, breadth)},
-                    rgba(PhraseStyle::color(type), PhraseStyle::kTitleBarAlpha));
-        } else {
-            vertexUpdater.addRectangle({0.f, 0.f}, {0.f, 0.f}, kNothing);
-        }
+        // title bar: the top edge in the colour of the phrase, stronger in
+        // edit mode
+        vertexUpdater.addRectangle({left, 0.f},
+                {right, std::min(PhraseStyle::kTitleBarHeight, breadth)},
+                rgba(PhraseStyle::color(type),
+                        editMode ? PhraseStyle::kTitleBarEditAlpha
+                                 : PhraseStyle::kTitleBarAlpha));
         // top, bottom
         vertexUpdater.addRectangle({left, 0.f}, {right, frame}, frameColor);
         vertexUpdater.addRectangle({left, breadth - frame}, {right, breadth}, frameColor);
         // left, right
         vertexUpdater.addRectangle({x0, 0.f}, {x0 + side, breadth}, frameColor);
         vertexUpdater.addRectangle({x1 - side, 0.f}, {x1, breadth}, frameColor);
+
+        // The glow: from each side of the frame the colour fades inwards.
+        if (coinciding) {
+            const QColor glowColor = PhraseStyle::color(type).lighter(140);
+            const QVector4D glow = rgba(glowColor, 0.18f + 0.50f * pulse);
+            const QVector4D clear = rgba(glowColor, 0.f);
+            const float depth = std::min(PhraseStyle::kGlowDepth, (x1 - x0) / 2.f);
+            const float depthV = std::min(PhraseStyle::kGlowDepth, breadth / 2.f);
+            vertexUpdater.addRectangleVGradient(
+                    {left, frame}, {right, frame + depthV}, glow, clear);
+            vertexUpdater.addRectangleVGradient(
+                    {left, breadth - frame - depthV}, {right, breadth - frame}, clear, glow);
+            vertexUpdater.addRectangleHGradient(
+                    {x0 + side, 0.f}, {x0 + side + depth, breadth}, glow, clear);
+            vertexUpdater.addRectangleHGradient(
+                    {x1 - side - depth, 0.f}, {x1 - side, breadth}, clear, glow);
+        } else {
+            for (int i = 0; i < 4; ++i) {
+                vertexUpdater.addRectangle({0.f, 0.f}, {0.f, 0.f}, kNothing);
+            }
+        }
 
         // The label sits at the start of the phrase. Once the start has
         // scrolled out it sticks to the left edge of the waveform, so it stays

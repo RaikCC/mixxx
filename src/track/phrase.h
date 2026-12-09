@@ -3,6 +3,7 @@
 #include <QList>
 #include <QMutex>
 #include <QObject>
+#include <QSet>
 #include <QString>
 #include <memory>
 
@@ -54,6 +55,12 @@ const QList<PhraseType>& allPhraseTypes();
 /// Maps a stored integer back to a type. Unknown values (e.g. written by a
 /// newer version) fall back to `Intro` and set `*pOk` to false.
 PhraseType phraseTypeFromInt(int value, bool* pOk = nullptr);
+
+/// The type a newly placed phrase starts with, given the type that was chosen
+/// last (for the first phrase after a start that is `Intro`): the same type
+/// again, except after a drop, which is followed by a groove. A new phrase is
+/// placed without asking; the type is changed afterwards if it is not right.
+PhraseType phraseTypeForNewPhrase(PhraseType lastType);
 
 /// The full name shown on the waveform and in menus, e.g. "Pre-Chorus".
 /// Deliberately not translated: these are the terms DJs use, and they match
@@ -188,9 +195,15 @@ PhrasePointer phraseAt(const QList<PhrasePointer>& phrases,
 audio::FramePos nextBoundary(const QList<PhrasePointer>& phrases,
         audio::FramePos position);
 
+/// The earliest position a phrase may start at. A phrase may reach in front
+/// of the start of the track: a track often begins in the middle of a phrase,
+/// and its first phrase is then only complete if it starts before the audio
+/// does. As a bound it may reach as far in front as the track is long.
+audio::FramePos earliestStart(audio::FramePos trackEnd);
+
 /// The free space around `range`: from the end of the closest phrase in front
 /// of it to the start of the closest phrase behind it, limited to
-/// [0, trackEnd]. `range` itself has to be free, i.e. it must not overlap any
+/// [earliestStart(trackEnd), trackEnd]. `range` itself has to be free, i.e. it must not overlap any
 /// phrase other than `pIgnore`; otherwise the result is invalid.
 Range freeSpaceAround(const QList<PhrasePointer>& phrases,
         const Phrase* pIgnore,
@@ -207,8 +220,8 @@ Range placeNew(const QList<PhrasePointer>& phrases,
         audio::FrameDiff_t minLengthFrames);
 
 /// Moves `phrase` so that it starts at `desiredStart`, keeping its length.
-/// The phrase stops at its neighbours and at the ends of the track; it never
-/// jumps over another phrase.
+/// The phrase stops at its neighbours, at the end of the track and at
+/// earliestStart(); it never jumps over another phrase.
 Range move(const QList<PhrasePointer>& phrases,
         const Phrase& phrase,
         audio::FramePos desiredStart,
@@ -253,5 +266,63 @@ audio::FramePos phrasePreAlignPosition(audio::FramePos ownTarget,
         audio::FramePos otherPosition,
         audio::FramePos otherBoundary,
         double otherFramesPerSecond);
+
+/// Lining up the phrases of two decks in time.
+///
+/// Everything here is measured in seconds of real time from "now": a deck at
+/// `position` that plays `framesPerSecond` track frames per second reaches a
+/// point of its track after (point - position) / framesPerSecond seconds.
+/// Two points on different decks "coincide" if they are reached at the same
+/// moment. This is independent of the tempos of the two tracks and of what
+/// part of them is on screen.
+namespace PhraseAlignment {
+
+/// What needs to be known about a deck: its phrases, where it is and how
+/// fast it plays (sample rate times rate ratio).
+struct Deck {
+    QList<PhrasePointer> phrases;
+    audio::FramePos position;
+    double framesPerSecond{0.0};
+
+    bool isValid() const {
+        return position.isValid() && framesPerSecond > 0.0;
+    }
+    /// Negative for points the deck has already passed.
+    double secondsUntil(audio::FramePos point) const {
+        return (point - position) / framesPerSecond;
+    }
+};
+
+/// The start of a phrase on one deck and the end of a phrase on another deck.
+struct Match {
+    PhrasePointer pStartPhrase; // on the deck that is lined up ("own")
+    PhrasePointer pEndPhrase;   // on the deck it is lined up against ("other")
+    /// How much later than the end the start is reached. Negative: earlier.
+    double offsetSeconds{0.0};
+
+    bool isValid() const {
+        return pStartPhrase && pEndPhrase;
+    }
+};
+
+/// Of all phrase starts of `own` and all phrase ends of `other` that `other`
+/// has not reached yet, the pair that is closest to coinciding. Looks at the
+/// whole of both tracks. Invalid if there is no such pair.
+Match closestStartToEnd(const Deck& own, const Deck& other);
+
+/// Where `own` has to be for the start and the end of `match` to coincide.
+audio::FramePos alignedPosition(const Deck& own, const Deck& other, const Match& match);
+
+/// Adds to `pPhrasesOfA` and `pPhrasesOfB` every phrase that takes part in a
+/// coincidence between the two decks: the end of a phrase on one deck falls,
+/// within `toleranceSeconds`, on the start of a phrase on the other. Both
+/// phrases of such a pair are added. Used to highlight them.
+void collectCoinciding(const Deck& a,
+        const Deck& b,
+        double toleranceSeconds,
+        QSet<const Phrase*>* pPhrasesOfA,
+        QSet<const Phrase*>* pPhrasesOfB);
+
+} // namespace PhraseAlignment
 
 } // namespace mixxx
