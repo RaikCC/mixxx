@@ -22,6 +22,9 @@ struct DeckState {
     TrackPointer pTrack;
     mixxx::PhraseAlignment::Deck deck;
     mixxx::audio::FramePos trackEnd;
+    /// The beatgrid of the track, for the beat counts in labels; null if
+    /// it has none.
+    mixxx::BeatsPointer pBeats;
 };
 
 struct Snapshot {

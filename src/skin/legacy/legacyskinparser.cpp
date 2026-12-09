@@ -1371,7 +1371,7 @@ QWidget* LegacySkinParser::parseBattery(const QDomElement& node) {
 }
 
 QWidget* LegacySkinParser::parsePhraseTimeline(const QDomElement& node) {
-    WPhraseTimeline* p = new WPhraseTimeline(m_pParent);
+    WPhraseTimeline* p = new WPhraseTimeline(m_pParent, m_pConfig);
     setupBaseWidget(node, p);
     setupWidget(node, p);
     p->setup(node, *m_pContext);

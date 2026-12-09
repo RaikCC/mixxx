@@ -36,6 +36,7 @@
 
 #include "preferences/dialog/dlgprefbeats.h"
 #include "preferences/dialog/dlgprefetanotes.h"
+#include "preferences/dialog/dlgprefphrases.h"
 #include "preferences/dialog/dlgprefkey.h"
 #include "preferences/dialog/dlgprefrecord.h"
 #include "preferences/dialog/dlgprefreplaygain.h"
@@ -245,6 +246,13 @@ DlgPreferences::DlgPreferences(
                           new QTreeWidgetItem(contentsTreeWidget, QTreeWidgetItem::Type)),
             tr("ETA Notes"),
             "ic_preferences_etanotes.svg");
+
+    // Phrases settings page, next to the other fork feature.
+    addPageWidget(PreferencesPage(
+                          new DlgPrefPhrases(this, m_pConfig),
+                          new QTreeWidgetItem(contentsTreeWidget, QTreeWidgetItem::Type)),
+            tr("Phrases"),
+            "ic_preferences_phrases.svg");
 
     // Find accept and apply buttons
     const auto buttons = buttonBox->buttons();

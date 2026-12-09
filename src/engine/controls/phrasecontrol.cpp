@@ -12,19 +12,13 @@
 #include "track/phrase.h"
 #include "track/track.h"
 #include "util/logger.h"
+#include "waveform/phrasesettings.h"
 
 namespace {
 const mixxx::Logger kLogger("PhraseControl");
 
 const QString kSkinGroup = QStringLiteral("[Skin]");
 const QString kSnapControl = QStringLiteral("snap_phrases");
-const QString kConfigGroup = QStringLiteral("[Phrases]");
-
-/// Default snap window: how close, in milliseconds, a phrase start has to
-/// come to a phrase end of another deck to be pulled onto it. Can be changed
-/// with `SnapWindowMs` under `[Phrases]` in mixxx.cfg.
-constexpr double kDefaultSnapWindowMs = 250.0;
-
 /// How often the snap looks at the decks while the mode is on.
 constexpr int kSnapIntervalMs = 20;
 /// How often it looks for the mode control while that does not exist yet:
@@ -54,13 +48,15 @@ PhraseControl::PhraseControl(const QString& group, UserSettingsPointer pConfig)
             &ControlObject::valueChanged,
             this,
             &PhraseControl::slotPreAlign);
+    m_pCOGoto = std::make_unique<ControlObject>(
+            ConfigKey(group, "phrase_goto"), false, false, false, -1.0);
+    connect(m_pCOGoto.get(),
+            &ControlObject::valueChanged,
+            this,
+            &PhraseControl::slotGoto);
     m_pPlay = std::make_unique<ControlProxy>(group, "play", this);
 
-    m_snapWindowSeconds = pConfig
-            ? pConfig->getValue(ConfigKey(kConfigGroup, QStringLiteral("SnapWindowMs")),
-                      kDefaultSnapWindowMs) /
-                    1000.0
-            : kDefaultSnapWindowMs / 1000.0;
+    m_snapWindowSeconds = PhraseSettings::snapWindowMs(pConfig) / 1000.0;
     m_snapClock.start();
     if (isPrimaryDeckGroup(group)) {
         connect(&m_snapTimer, &QTimer::timeout, this, &PhraseControl::slotSnapTimer);
@@ -70,22 +66,41 @@ PhraseControl::PhraseControl(const QString& group, UserSettingsPointer pConfig)
 
 PhraseControl::~PhraseControl() = default;
 
-void PhraseControl::slotPreAlign(double enginePosition) {
-    if (enginePosition < 0) {
-        return;
+PhrasePointer PhraseControl::phraseAtEnginePosition(double enginePosition) {
+    // Any finite value is a position: a phrase may start in front of the
+    // track, so negative positions are valid here.
+    if (!std::isfinite(enginePosition)) {
+        return {};
     }
     EngineBuffer* pOwnBuffer = getEngineBuffer();
     if (!pOwnBuffer) {
-        return;
+        return {};
     }
     const TrackPointer pOwnTrack = pOwnBuffer->getLoadedTrack();
     if (!pOwnTrack) {
+        return {};
+    }
+    return mixxx::PhraseLayout::phraseAt(pOwnTrack->getPhrases(),
+            mixxx::audio::FramePos::fromEngineSamplePos(enginePosition));
+}
+
+void PhraseControl::slotGoto(double enginePosition) {
+    const PhrasePointer pPhrase = phraseAtEnginePosition(enginePosition);
+    if (!pPhrase) {
         return;
     }
-    const PhrasePointer pPhrase = mixxx::PhraseLayout::phraseAt(
-            pOwnTrack->getPhrases(),
-            mixxx::audio::FramePos::fromEngineSamplePos(enginePosition));
+    // The same seek CueControl::hotcueGoto() does.
+    seekAbs(pPhrase->getStartPosition());
+}
+
+void PhraseControl::slotPreAlign(double enginePosition) {
+    const PhrasePointer pPhrase = phraseAtEnginePosition(enginePosition);
     if (!pPhrase) {
+        return;
+    }
+    EngineBuffer* pOwnBuffer = getEngineBuffer();
+    const TrackPointer pOwnTrack = pOwnBuffer ? pOwnBuffer->getLoadedTrack() : TrackPointer();
+    if (!pOwnTrack) {
         return;
     }
 
@@ -156,6 +171,8 @@ void PhraseControl::slotSnapTimer() {
         slotSnapModeChanged(m_pSnapMode->get());
         return;
     }
+    // The window can be changed in the preferences while the mode is on.
+    m_snapWindowSeconds = PhraseSettings::snapWindowMs(getConfig()) / 1000.0;
     updateSnap(m_snapClock.elapsed());
 }
 

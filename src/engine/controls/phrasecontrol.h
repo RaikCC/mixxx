@@ -45,6 +45,13 @@ class PhraseControl : public EngineControl {
     /// lining up against a moving deck only holds while both are moving.
     void slotPreAlign(double enginePosition);
 
+    /// `phrase_goto`: set to an engine sample position inside a phrase of this
+    /// deck. The deck jumps to the start of that phrase, exactly like a jump
+    /// to a hotcue at that position: whether it is playing or not, and with
+    /// quantize the jump keeps the beats in phase as every quantized seek of
+    /// a playing deck does.
+    void slotGoto(double enginePosition);
+
     void slotSnapTimer();
     void slotSnapModeChanged(double enabled);
 
@@ -55,7 +62,11 @@ class PhraseControl : public EngineControl {
             const mixxx::PhraseAlignment::Deck& other,
             const mixxx::PhraseAlignment::Match& match);
 
+    /// The phrase of this deck at the given engine sample position, or null.
+    PhrasePointer phraseAtEnginePosition(double enginePosition);
+
     std::unique_ptr<ControlObject> m_pCOPreAlign;
+    std::unique_ptr<ControlObject> m_pCOGoto;
     std::unique_ptr<ControlProxy> m_pPlay;
 
     // Phrase snap. The mode is switched by `[Skin],snap_phrases`, for all

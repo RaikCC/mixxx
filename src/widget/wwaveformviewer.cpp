@@ -6,6 +6,9 @@
 #include <QHash>
 #include <QIcon>
 #include <QMenu>
+#ifdef MIXXX_USE_QOPENGL
+#include <QOpenGLWindow>
+#endif
 #include <QPixmap>
 #include <algorithm>
 
@@ -160,7 +163,7 @@ void WWaveformViewer::mousePressEvent(QMouseEvent* event) {
                 m_phraseGrabOffset = pressed.isValid()
                         ? pressed - hit.pPhrase->getStartPosition()
                         : 0;
-                setCursor(cursorForPhraseZone(hit.zone));
+                setPhraseCursor(cursorForPhraseZone(hit.zone));
             }
             return;
         }
@@ -335,6 +338,7 @@ void WWaveformViewer::mouseMoveEvent(QMouseEvent* event) {
     } else {
         // Hint that a standing note's label is clickable to edit it.
         if (m_waveformWidget->getNoteLabelAtPoint(event->pos())) {
+            setPhraseCursor(Qt::ArrowCursor);
             setCursor(Qt::PointingHandCursor);
         } else {
             if (cursor().shape() == Qt::PointingHandCursor) {
@@ -392,9 +396,10 @@ void WWaveformViewer::mouseReleaseEvent(QMouseEvent* event) {
         m_pressedPhraseZone = PhraseZone::None;
         m_bDraggingPhrase = false;
         m_mouseAnchor = QPoint();
-        setCursor(Qt::ArrowCursor);
         if (event) {
             updatePhraseHoverCursor(event->pos());
+        } else {
+            setPhraseCursor(Qt::ArrowCursor);
         }
         return;
     }
@@ -472,6 +477,7 @@ bool WWaveformViewer::handleDragAndDropEventFromWindow(QEvent* pEvent) {
 }
 
 void WWaveformViewer::leaveEvent(QEvent*) {
+    setPhraseCursor(Qt::ArrowCursor);
     if (m_pHoveredMark) {
         unhighlightMark(m_pHoveredMark);
         m_pHoveredMark = nullptr;
@@ -728,25 +734,46 @@ void WWaveformViewer::updatePhraseHoverCursor(const QPoint& pos) {
     if (isPhraseEditingActive()) {
         zone = phraseAtPoint(pos).zone;
     }
-    if (zone != PhraseZone::None) {
-        setCursor(cursorForPhraseZone(zone));
-    } else if (cursor().shape() == cursorForPhraseZone(PhraseZone::Body) ||
-            cursor().shape() == cursorForPhraseZone(PhraseZone::StartEdge)) {
-        setCursor(Qt::ArrowCursor);
+    setPhraseCursor(cursorForPhraseZone(zone));
+}
+
+void WWaveformViewer::setPhraseCursor(Qt::CursorShape shape) {
+    if (shape == m_phraseCursor) {
+        return;
     }
+    m_phraseCursor = shape;
+    const bool reset = shape == Qt::ArrowCursor;
+    if (reset) {
+        unsetCursor();
+    } else {
+        setCursor(shape);
+    }
+#ifdef MIXXX_USE_QOPENGL
+    // The waveform is drawn into a window of its own that is embedded in this
+    // widget. The pointer is over that window, which has its own cursor: what
+    // is set on this widget never shows there. So set it on the window too.
+    if (m_waveformWidget && m_waveformWidget->getGLWidget()) {
+        if (QWindow* pWindow = m_waveformWidget->getGLWidget()->getOpenGLWindow()) {
+            if (reset) {
+                pWindow->unsetCursor();
+            } else {
+                pWindow->setCursor(shape);
+            }
+        }
+    }
+#endif
 }
 
 // static
 Qt::CursorShape WWaveformViewer::cursorForPhraseZone(PhraseZone zone) {
+    // The left-right double arrow only at the two ends of a phrase, where
+    // dragging changes its length: it marks the edge that can be grabbed.
+    // The middle moves the phrase when dragged but keeps the normal pointer;
+    // a double arrow all over every phrase was too much.
     switch (zone) {
-    case PhraseZone::Body:
-        // Left-right double arrow: the phrase can be moved along the track.
-        return Qt::SizeHorCursor;
     case PhraseZone::StartEdge:
     case PhraseZone::EndEdge:
-        // A different shape, so resizing can be told from moving: the
-        // double arrow with a bar in the middle.
-        return Qt::SplitHCursor;
+        return Qt::SizeHorCursor;
     default:
         return Qt::ArrowCursor;
     }

@@ -83,6 +83,7 @@ void compute(State* pState) {
         deckState.number = i + 1;
         deckState.pTrack = pTrack;
         deckState.trackEnd = mixxx::audio::FramePos::fromEngineSamplePos(trackSamples);
+        deckState.pBeats = pTrack->getBeats();
         deckState.deck.phrases = pTrack->getPhrases();
         deckState.deck.position =
                 mixxx::audio::FramePos::fromEngineSamplePos(playPosition * trackSamples);

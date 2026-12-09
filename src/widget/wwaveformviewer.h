@@ -135,6 +135,7 @@ class WWaveformViewer : public WWidget, public TrackDropTarget {
     // so the phrase does not jump under the cursor.
     mixxx::audio::FrameDiff_t m_phraseGrabOffset{0};
     static mixxx::PhraseType s_lastPhraseType;
+    Qt::CursorShape m_phraseCursor{Qt::ArrowCursor};
 
     WaveformWidgetAbstract* m_waveformWidget;
 
@@ -175,4 +176,7 @@ class WWaveformViewer : public WWidget, public TrackDropTarget {
     // Sets the move or resize cursor while hovering a phrase in edit mode.
     void updatePhraseHoverCursor(const QPoint& pos);
     static Qt::CursorShape cursorForPhraseZone(PhraseZone zone);
+    // Shows `shape` over the waveform; Qt::ArrowCursor restores the normal
+    // pointer. Also sets it on the embedded OpenGL window (see the .cpp).
+    void setPhraseCursor(Qt::CursorShape shape);
 };

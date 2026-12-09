@@ -1486,6 +1486,7 @@ add_library(
   src/preferences/dialog/dlgprefbeats.cpp
   src/preferences/dialog/dlgprefbeatsdlg.ui
   src/preferences/dialog/dlgprefetanotes.cpp
+  src/preferences/dialog/dlgprefphrases.cpp
   src/preferences/dialog/dlgprefcolors.cpp
   src/preferences/dialog/dlgprefcolorsdlg.ui
   src/preferences/dialog/dlgprefdeck.cpp

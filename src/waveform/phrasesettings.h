@@ -1,0 +1,58 @@
+#pragma once
+
+#include <QString>
+#include <algorithm>
+
+#include "preferences/usersettings.h"
+
+/// The user settings of the phrases feature (src/track/phrase.h), stored in
+/// the `[Phrases]` group of mixxx.cfg and edited on the "Phrases" page of the
+/// preferences (DlgPrefPhrases). They are read where they are needed, each
+/// time, so a change takes effect at once.
+namespace PhraseSettings {
+
+inline const QString kGroup = QStringLiteral("[Phrases]");
+
+/// Height of the phrase timeline below the waveforms, in pixels.
+inline const ConfigKey kTimelineHeightKey(kGroup, QStringLiteral("TimelineHeightPx"));
+constexpr int kDefaultTimelineHeight = 30;
+constexpr int kMinTimelineHeight = 12;
+constexpr int kMaxTimelineHeight = 200;
+
+/// Width of one second of playing time on the phrase timeline, in pixels.
+/// Playing time at the current tempo of each deck: a phrase is as wide as it
+/// takes to play right now, so it gets narrower when the deck is sped up.
+inline const ConfigKey kTimelineSecondWidthKey(kGroup, QStringLiteral("TimelineSecondWidthPx"));
+constexpr double kDefaultTimelineSecondWidth = 8.0;
+constexpr double kMinTimelineSecondWidth = 0.5;
+constexpr double kMaxTimelineSecondWidth = 100.0;
+
+/// How close, in milliseconds, a phrase start has to come to a phrase end of
+/// another deck to be pulled onto it while the phrase snap is on.
+inline const ConfigKey kSnapWindowMsKey(kGroup, QStringLiteral("SnapWindowMs"));
+constexpr double kDefaultSnapWindowMs = 250.0;
+constexpr double kMinSnapWindowMs = 10.0;
+constexpr double kMaxSnapWindowMs = 2000.0;
+
+inline int timelineHeight(const UserSettingsPointer& pConfig) {
+    const int value = pConfig
+            ? pConfig->getValue(kTimelineHeightKey, kDefaultTimelineHeight)
+            : kDefaultTimelineHeight;
+    return std::clamp(value, kMinTimelineHeight, kMaxTimelineHeight);
+}
+
+inline double timelineSecondWidth(const UserSettingsPointer& pConfig) {
+    const double value = pConfig
+            ? pConfig->getValue(kTimelineSecondWidthKey, kDefaultTimelineSecondWidth)
+            : kDefaultTimelineSecondWidth;
+    return std::clamp(value, kMinTimelineSecondWidth, kMaxTimelineSecondWidth);
+}
+
+inline double snapWindowMs(const UserSettingsPointer& pConfig) {
+    const double value = pConfig
+            ? pConfig->getValue(kSnapWindowMsKey, kDefaultSnapWindowMs)
+            : kDefaultSnapWindowMs;
+    return std::clamp(value, kMinSnapWindowMs, kMaxSnapWindowMs);
+}
+
+} // namespace PhraseSettings

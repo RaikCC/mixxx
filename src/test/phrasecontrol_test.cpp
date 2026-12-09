@@ -291,3 +291,50 @@ TEST_F(PhraseControlTest, Snap_OnlyAPlayingDeckSnaps) {
     // The stopped deck stays where it is.
     EXPECT_NEAR(before, position(m_pChannel1).value(), 1.0);
 }
+
+// phrase_goto: a jump to the start of a phrase, like a jump to a hotcue.
+TEST_F(PhraseControlTest, Goto_JumpsToTheStartOfThePhrase) {
+    m_pTrack1->setPhrases({makePhrase(m_beat1, -8, 24), makePhrase(m_beat1, 64, 96)});
+    seek(m_pChannel1, FramePos(5 * m_beat1));
+
+    // Any position inside the phrase selects it.
+    ControlObject::set(ConfigKey(m_sGroup1, "phrase_goto"),
+            FramePos(80 * m_beat1).toEngineSamplePos());
+    ProcessBuffer();
+    EXPECT_NEAR(64 * m_beat1, position(m_pChannel1).value(), 1.0);
+    // The deck was not playing and still is not.
+    EXPECT_DOUBLE_EQ(0.0, ControlObject::get(ConfigKey(m_sGroup1, "play")));
+
+    // The same phrase again, after moving away: it has to work twice in a row.
+    seek(m_pChannel1, FramePos(70 * m_beat1));
+    ControlObject::set(ConfigKey(m_sGroup1, "phrase_goto"),
+            FramePos(80 * m_beat1).toEngineSamplePos());
+    ProcessBuffer();
+    EXPECT_NEAR(64 * m_beat1, position(m_pChannel1).value(), 1.0);
+
+    // A position outside of every phrase does nothing.
+    ControlObject::set(ConfigKey(m_sGroup1, "phrase_goto"),
+            FramePos(40 * m_beat1).toEngineSamplePos());
+    ProcessBuffer();
+    EXPECT_NEAR(64 * m_beat1, position(m_pChannel1).value(), 1.0);
+
+    // A phrase that starts in front of the track is addressed by a negative
+    // position like any other.
+    ControlObject::set(ConfigKey(m_sGroup1, "phrase_goto"),
+            FramePos(-8 * m_beat1).toEngineSamplePos());
+    ProcessBuffer();
+    EXPECT_NEAR(-8 * m_beat1, position(m_pChannel1).value(), 1.0);
+}
+
+// Pre-align works for a phrase that starts in front of the track as well.
+TEST_F(PhraseControlTest, PreAlign_AcceptsAPhraseInFrontOfTheTrack) {
+    m_pTrack2->setPhrases({makePhrase(m_beat2, 0, 32)});
+    seek(m_pChannel2, FramePos(28 * m_beat2)); // 4 beats = 2 s to go
+    m_pTrack1->setPhrases({makePhrase(m_beat1, -8, 24)});
+    seek(m_pChannel1, FramePos(50 * m_beat1));
+
+    preAlignDeck1(FramePos(-8 * m_beat1));
+
+    const double sampleRate = m_pTrack1->getSampleRate().value();
+    EXPECT_NEAR(-8 * m_beat1 - 2.0 * sampleRate, position(m_pChannel1).value(), 1.0);
+}
