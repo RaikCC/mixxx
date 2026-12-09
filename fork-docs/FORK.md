@@ -306,9 +306,20 @@ Phrase hat ihren eigenen Anfang und ihre eigene Länge, es gibt kein Raster.
     öffnete beim Anlegen das Typ-Menü; das hat Raik beim Durchmarkieren
     genervt (2026-12-09). Reicht der Platz bis zur nächsten Phrase oder zum
     Track-Ende nicht für 32 Beats, wird die Phrase entsprechend kürzer.
-  - Ziehen an einer Phrase **verschiebt sie, auf ihrer ganzen Höhe**
-    (Mauszeiger: Links-rechts-Doppelpfeil); die beiden Enden (6 px) ändern
-    die Länge (Doppelpfeil mit Mittelstrich, damit man beides unterscheidet).
+  - Ziehen an einer Phrase **verschiebt sie, auf ihrer ganzen Höhe**; die
+    beiden Enden (6 px) ändern die Länge. Der Links-rechts-Doppelpfeil
+    erscheint **nur an den beiden Enden**: Er zeigt den Rand an, den man
+    greifen kann. Über der Fläche bleibt der normale Zeiger, obwohl sie
+    verschiebt — ein Doppelpfeil über jeder ganzen Phrase war Raik zu viel.
+    **Falle: `QWidget::setCursor()` wirkt über der Waveform nicht.** Die
+    Waveform wird in ein eigenes, eingebettetes Fenster gezeichnet
+    (`OpenGLWindow` per `createWindowContainer`); der Zeiger steht über diesem
+    Fenster, und das hat seinen eigenen Cursor. Was man auf `WWaveformViewer`
+    setzt, erscheint dort nie — zwei Anläufe sind daran gescheitert, bevor es
+    auffiel. `WWaveformViewer::setPhraseCursor()` setzt ihn deshalb
+    zusätzlich per `getGLWidget()->getOpenGLWindow()->setCursor()`. Die
+    Upstream-Zeiger dort (Hand beim Scratchen, Hand über Notes) dürften aus
+    demselben Grund nicht sichtbar sein; das ist unangetastet.
     Die erste Fassung verschob nur über die getönte Leiste am oberen Rand;
     die Leiste ist seit 2026-12-09 nur noch das Kennzeichen des Editiermodus.
   - **Die Maus bewegt den Track im Editiermodus nicht**: kein Scratchen mit
@@ -402,8 +413,8 @@ Phrase hat ihren eigenen Anfang und ihre eigene Länge, es gibt kein Raster.
   (`[Skin],snap_phrases`, wird gespeichert). Solange er an ist, zieht das
   Bewegen eines **spielenden** Decks den Anfang einer seiner Phrasen auf das
   Ende einer Phrase eines anderen spielenden Decks, sobald beide näher als das
-  Fangfenster zusammenkommen (Vorgabe ±250 ms, `SnapWindowMs` unter
-  `[Phrases]` in `mixxx.cfg`). Pre-Align von Hand, mit Magnet. Das Fenster
+  Fangfenster zusammenkommen (Vorgabe ±250 ms, einstellbar auf der Seite
+  „Phrases", `SnapWindowMs` unter `[Phrases]` in `mixxx.cfg`). Pre-Align von Hand, mit Magnet. Das Fenster
   ist ein fester Zeitwert und hängt nicht vom Zoom der Waveform ab; die
   ersten ±150 ms waren Raik beim Probieren am Jogwheel zu eng.
   - **Sitzt in der Engine** (`PhraseControl::updateSnap`, alle 20 ms per
@@ -442,12 +453,52 @@ Phrase hat ihren eigenen Anfang und ihre eigene Länge, es gibt kein Raster.
   für alle Decks zum selben Moment gehört.
 - **Phrasen-Streifen:** neues Skin-Widget `<PhraseTimeline>`
   (`WPhraseTimeline`), in LateNight direkt unter den Waveforms, sichtbar mit
-  PHRASES. Eine Zeile pro Deck mit geladenem Track, alle Phrasen des ganzen
-  Tracks als Blöcke in Typfarbe, gemeinsame Echtzeit-Achse mit „Jetzt"-Linie.
-  Kanten, die übereinander liegen, werden im selben Moment erreicht, bei
-  jedem Tempo. Der Maßstab passt sich so an, dass immer alle Tracks ganz
-  hineinpassen. Vorbild ist der Streifen in djays „Phrase Meter", der aber
-  nur einen Ausschnitt um die aktuelle Stelle zeigt.
+  PHRASES. Eine Zeile pro Deck mit geladenem Track, die Phrasen als Blöcke in
+  Typfarbe mit Label.
+  - **Der Abspielmarker steht fest in der Mitte**, die Blöcke laufen daran
+    vorbei, wie in den scrollenden Waveforms.
+  - **Maßstab in Echtzeit:** Jede Sekunde Abspielzeit ist gleich breit
+    (Einstellung, Vorgabe 8 px), und zwar beim **aktuellen Tempo** des
+    jeweiligen Decks: Ein Block ist so breit, wie seine Phrase jetzt gerade
+    zu spielen dauert. Wie viel vom Track in den Streifen passt, folgt
+    daraus — er zeigt bewusst nicht immer alles. Kanten, die übereinander
+    liegen, werden im selben Moment erreicht, bei jedem Tempo; das passt zu
+    Pre-Align und zur Hervorhebung, die genauso rechnen.
+    Vorgeschichte, damit es nicht wieder passiert: Die erste Fassung zeigte
+    immer den ganzen Track mit wanderndem Marker. Raik wollte Marker in der
+    Mitte und eine „beatabhängig feste Breite". Das habe ich als Pixel pro
+    Beat gebaut — gemeint war eine feste Skala in echter Abspielzeit
+    („nach Beats ergibt ja keinen Sinn", 2026-12-10).
+  - **Ein Linksklick auf einen Block** lässt das Deck an den Anfang dieser
+    Phrase springen, über das Control `phrase_goto`
+    (`PhraseControl::slotGoto`). Das ist bewusst derselbe Seek wie bei einem
+    Hotcue-Sprung (`CueControl::hotcueGoto` → `seekAbs`): Er gilt für
+    spielende und stehende Decks, und mit Quantize hält Mixxx dabei wie immer
+    die Beat-Phase. `phrase_goto` und `phrase_prealign` nehmen jede endliche
+    Position an, auch negative — eine Phrase darf vor dem Track-Anfang
+    beginnen. Kein eigener Mauszeiger über den Blöcken (eine Hand wollte Raik
+    dort nicht).
+  - **Höhe und Breite sind Einstellungen** und werden im Betrieb übernommen;
+    die Höhe aus dem Skin gilt nicht. Die Höhe lässt sich zusätzlich durch
+    **Ziehen an der Oberkante** des Streifens ändern (4 px, Zeiger: senkrechter
+    Doppelpfeil); der gezogene Wert wird sofort als Einstellung gespeichert.
+    Während des Ziehens hängt ein **Event-Filter an der ganzen Anwendung**
+    (`beginResize()`/`eventFilter()`): Beim Hochziehen gerät der Zeiger über
+    die Waveforms, und deren eingebettete `OpenGLWindow`s reichen die
+    Maus-Events an die Waveform weiter, nicht an den Streifen. Ohne Filter
+    folgte der Streifen dort nicht mehr und bekam das Loslassen nie mit — er
+    zog dann bei jeder späteren Mausbewegung weiter (Raiks Befund unter
+    Wayland, 2026-12-10). Der Filter beendet das Ziehen auch, wenn eine
+    Bewegung ohne gedrückte Taste ankommt. Nicht reproduzierbar in der
+    Test-Instanz: Die läuft über X11 (`QT_QPA_PLATFORM=xcb`), wo der
+    Tastendruck die Events ohnehin beim Hauptfenster hält; Raiks Mixxx läuft
+    nativ unter Wayland.
+- **Einstellungsseite „Phrases"** (`DlgPrefPhrases`, programmatisch wie die
+  ETA-Notes-Seite, eigenes Icon in `res/mixxx.qrc`): Höhe des Streifens,
+  Breite pro Sekunde, Fangfenster des Snaps. Die Werte stehen in der Gruppe
+  `[Phrases]` der `mixxx.cfg`; Schlüssel, Vorgaben und Grenzen in
+  `src/waveform/phrasesettings.h`. Gelesen wird dort, wo der Wert gebraucht
+  wird, jedes Mal neu — kein Zwischenspeicher, „Anwenden" wirkt sofort.
 - **Keine Überlappung, Lücken erlaubt.** Die Regeln stehen als reine Funktionen
   in `mixxx::PhraseLayout` (`src/track/phrase.h`) und sind in
   `src/test/phrase_test.cpp` getestet: Eine Phrase stoppt beim Verschieben und
@@ -509,6 +560,8 @@ Phrase hat ihren eigenen Anfang und ihre eigene Länge, es gibt kein Raster.
   `src/library/dao/phrasesdao.{h,cpp}`, `src/waveform/phrasestyle.h`,
   `src/engine/controls/phrasecontrol.{h,cpp}`, `src/test/phrasecontrol_test.cpp`,
   `src/waveform/phrasealignmentsnapshot.{h,cpp}`, `src/widget/wphrasetimeline.{h,cpp}`,
+  `src/waveform/phrasesettings.h`, `src/preferences/dialog/dlgprefphrases.{h,cpp}`,
+  `res/images/preferences/{dark,light}/ic_preferences_phrases.svg`,
   `src/waveform/renderers/allshader/waveformrenderphrases.{h,cpp}`,
   `src/test/phrase_test.cpp`; geändert `res/schema.xml`,
   `src/database/mixxxdb.cpp`, `src/track/track.{h,cpp}`,
@@ -517,6 +570,7 @@ Phrase hat ihren eigenen Anfang und ihre eigene Länge, es gibt kein Raster.
   `src/library/scanner/libraryscanner.{h,cpp}`, `src/skin/skincontrols.{h,cpp}`,
   `src/engine/controls/loopingcontrol.{h,cpp}`, `src/engine/enginebuffer.{h,cpp}`,
   `src/skin/legacy/legacyskinparser.{h,cpp}`, `res/skins/LateNight/skin.xml`,
+  `src/preferences/dialog/dlgpreferences.cpp`, `res/mixxx.qrc`,
   `src/test/looping_control_test.cpp`,
   `src/skin/legacy/tooltips.cpp`, `src/widget/wwaveformviewer.{h,cpp}`,
   `src/widget/woverview.{h,cpp}`,
@@ -713,6 +767,15 @@ braucht nichts davon und wurde am 2026-09-18 erprobt:
 
 Das ersetzt Raiks eigene Sichtprüfung nicht (siehe `CLAUDE.md`), fängt aber grobe
 Fehler ab, bevor er sie zu sehen bekommt.
+
+**Grenze dieses Tests:** Die Test-Instanz läuft über Xwayland
+(`QT_QPA_PLATFORM=xcb`, weil XTest nur X-Clients erreicht), Raiks Mixxx nativ
+unter Wayland. Alles, was davon abhängt, an welches Fenster Maus-Events gehen
+oder welcher Zeiger gezeigt wird — vor allem rund um die eingebetteten
+OpenGL-Fenster der Waveforms —, kann sich bei ihm anders verhalten. Zweimal so
+passiert am 2026-12-10 (Mauszeiger über Phrasen, hängender Zug am
+Phrasen-Streifen). Solche Fälle als „bei mir unter X11 geprüft, unter Wayland
+offen" melden.
 
 **WSL-Besonderheiten** (nur Windows-Dev-Maschine): Distro `Ubuntu-24.04` explizit
 angeben (Default ist `docker-desktop`), Start mit `QT_QPA_PLATFORM=xcb`
