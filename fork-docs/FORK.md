@@ -345,6 +345,19 @@ Phrase hat ihren eigenen Anfang und ihre eigene Länge, es gibt kein Raster.
   zerstört (aus dem DB-Backup wiederhergestellt). Abgesichert durch
   `LoopingControlTest.PhraseLoop_DoesNotRewriteASavedLoop`. Jede künftige
   Funktion, die einen *neuen* Loop setzt, braucht dasselbe.
+  **Loops, deren Länge keine Zweierpotenz ist** (Phrase von 24 Beats, von
+  Hand gesetzter gespeicherter Loop): `findBeatloopSizeForLoop()` lieferte
+  dafür upstream −1. Das Größenfeld im Deck (`WBeatSpinBox`) kann −1 nicht
+  zeigen, fällt auf sein Minimum 1/32 zurück und **schreibt das zurück**.
+  Die Anzeige stand dann bei jedem solchen Loop auf 1/32, und weil die Größe
+  nicht mehr zum Loop passte, änderte Drehen am Encoder (`loop_halve`,
+  `loop_double`) nur noch die Zahl, nicht den Loop. Jetzt liefert die
+  Funktion die **echte Länge in Beats**: Das Feld zeigt 24, Halbieren macht
+  12, 6, 3 daraus. `beatloop_size` nimmt ohnehin jeden Wert zwischen 1/32
+  und 512 an. Ein erster Versuch (2026-12-09), bei Größe −1 den Loop direkt
+  zu skalieren, griff in der echten Oberfläche nie, weil das Feld die −1
+  sofort überschreibt — im Unit-Test ohne Widget fiel das nicht auf. Solche
+  Rückkopplungen über Skin-Widgets nur mit laufender Oberfläche prüfen.
 - **Pre-Align:** Control `phrase_prealign` pro Deck (`PhraseControl`), Vorbild
   djays gleichnamige Funktion. Man setzt es auf eine Engine-Sample-Position
   innerhalb einer Phrase; das Deck springt dann so, dass diese Phrase in dem
