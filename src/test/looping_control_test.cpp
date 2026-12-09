@@ -1445,3 +1445,106 @@ TEST_F(LoopingControlTest, PhraseLoop_DoesNotRewriteASavedLoop) {
     EXPECT_DOUBLE_EQ(savedStart, hotcuePosition.get());
     EXPECT_DOUBLE_EQ(savedEnd, hotcueEndPosition.get());
 }
+
+// The loop encoder halves and doubles through beatloop_size. Upstream that
+// only takes the standard sizes, all powers of two, for an existing loop and
+// is set to -1 for any other; the size widget then shows its minimum, 1/32,
+// and the loop can no longer be resized. A phrase of 24 beats has to show its
+// 24 beats and shrink and grow like any loop (a 32 beat phrase did, the 24
+// beat groove after the last drop of one of Raik's tracks did not).
+TEST_F(LoopingControlTest, PhraseLoop_OfOddLengthCanBeHalvedAndDoubled) {
+    m_pTrack1->trySetBpm(120.0);
+    auto phraseLoop = PollingControlProxy(m_sGroup1, "phrase_loop");
+    // 120 BPM at 44.1 kHz: one beat is 22050 frames.
+    constexpr double kBeatFrames = 22050.0;
+    const auto phraseStart = mixxx::audio::FramePos{64 * kBeatFrames};
+    const auto phraseEnd = mixxx::audio::FramePos{88 * kBeatFrames};
+    m_pTrack1->setPhrases(
+            {PhrasePointer(new Phrase(mixxx::PhraseType::Groove, phraseStart, phraseEnd))});
+
+    setCurrentPosition(mixxx::audio::FramePos{70 * kBeatFrames});
+    phraseLoop.set(1.0);
+    phraseLoop.set(0.0);
+    ASSERT_TRUE(isLoopEnabled());
+    const auto lengthInBeats = [&]() {
+        return (m_pLoopEndPoint->get() - m_pLoopStartPoint->get()) / 2.0 / kBeatFrames;
+    };
+    EXPECT_NEAR(24.0, lengthInBeats(), 1e-6);
+    // The size shows the true length, not "unknown".
+    EXPECT_DOUBLE_EQ(24.0, m_pBeatLoopSize->get());
+
+    m_pButtonLoopHalve->set(1.0);
+    m_pButtonLoopHalve->set(0.0);
+    ProcessBuffer();
+    EXPECT_NEAR(12.0, lengthInBeats(), 1e-6);
+    EXPECT_DOUBLE_EQ(12.0, m_pBeatLoopSize->get());
+    // The start stays where it is, and the loop stays on.
+    EXPECT_NEAR(phraseStart.toEngineSamplePos(), m_pLoopStartPoint->get(), kLoopPositionMaxAbsError);
+    EXPECT_TRUE(isLoopEnabled());
+
+    m_pButtonLoopHalve->set(1.0);
+    m_pButtonLoopHalve->set(0.0);
+    ProcessBuffer();
+    EXPECT_NEAR(6.0, lengthInBeats(), 1e-6);
+
+    m_pButtonLoopDouble->set(1.0);
+    m_pButtonLoopDouble->set(0.0);
+    ProcessBuffer();
+    m_pButtonLoopDouble->set(1.0);
+    m_pButtonLoopDouble->set(0.0);
+    ProcessBuffer();
+    EXPECT_NEAR(24.0, lengthInBeats(), 1e-6);
+    EXPECT_DOUBLE_EQ(24.0, m_pBeatLoopSize->get());
+
+    // Setting the size directly, as the loop size widget does, resizes the
+    // loop as well.
+    m_pBeatLoopSize->set(3.0);
+    ProcessBuffer();
+    EXPECT_NEAR(3.0, lengthInBeats(), 1e-6);
+}
+
+// A loop that does not lie on the beatgrid shows its real length too.
+TEST_F(LoopingControlTest, PhraseLoop_OffTheBeatgridShowsItsRealLength) {
+    m_pTrack1->trySetBpm(120.0);
+    auto phraseLoop = PollingControlProxy(m_sGroup1, "phrase_loop");
+    constexpr double kBeatFrames = 22050.0;
+    m_pTrack1->setPhrases({PhrasePointer(new Phrase(mixxx::PhraseType::Break,
+            mixxx::audio::FramePos{10.25 * kBeatFrames},
+            mixxx::audio::FramePos{17.75 * kBeatFrames}))});
+    setCurrentPosition(mixxx::audio::FramePos{12 * kBeatFrames});
+    phraseLoop.set(1.0);
+    phraseLoop.set(0.0);
+    ASSERT_TRUE(isLoopEnabled());
+    EXPECT_NEAR(7.5, m_pBeatLoopSize->get(), 1e-6);
+
+    m_pButtonLoopHalve->set(1.0);
+    m_pButtonLoopHalve->set(0.0);
+    ProcessBuffer();
+    EXPECT_NEAR(3.75, m_pBeatLoopSize->get(), 1e-6);
+    EXPECT_NEAR(3.75,
+            (m_pLoopEndPoint->get() - m_pLoopStartPoint->get()) / 2.0 / kBeatFrames,
+            1e-6);
+}
+
+// A phrase of a standard length keeps going through beatloop_size, as before.
+TEST_F(LoopingControlTest, PhraseLoop_OfStandardLengthIsHalvedThroughBeatloopSize) {
+    m_pTrack1->trySetBpm(120.0);
+    auto phraseLoop = PollingControlProxy(m_sGroup1, "phrase_loop");
+    constexpr double kBeatFrames = 22050.0;
+    m_pTrack1->setPhrases({PhrasePointer(new Phrase(mixxx::PhraseType::Drop,
+            mixxx::audio::FramePos{64 * kBeatFrames},
+            mixxx::audio::FramePos{96 * kBeatFrames}))});
+    setCurrentPosition(mixxx::audio::FramePos{70 * kBeatFrames});
+    phraseLoop.set(1.0);
+    phraseLoop.set(0.0);
+    ASSERT_TRUE(isLoopEnabled());
+    EXPECT_DOUBLE_EQ(32.0, m_pBeatLoopSize->get());
+
+    m_pButtonLoopHalve->set(1.0);
+    m_pButtonLoopHalve->set(0.0);
+    ProcessBuffer();
+    EXPECT_DOUBLE_EQ(16.0, m_pBeatLoopSize->get());
+    EXPECT_NEAR(16.0,
+            (m_pLoopEndPoint->get() - m_pLoopStartPoint->get()) / 2.0 / kBeatFrames,
+            1e-6);
+}

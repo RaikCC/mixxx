@@ -356,7 +356,6 @@ void LoopingControl::slotLoopHalve(double pressed) {
     if (pressed <= 0.0) {
         return;
     }
-
     m_pCOBeatLoopSize->set(m_pCOBeatLoopSize->get() / 2.0);
 }
 
@@ -364,7 +363,6 @@ void LoopingControl::slotLoopDouble(double pressed) {
     if (pressed <= 0.0) {
         return;
     }
-
     m_pCOBeatLoopSize->set(m_pCOBeatLoopSize->get() * 2.0);
 }
 
@@ -1430,7 +1428,27 @@ double LoopingControl::findBeatloopSizeForLoop(
             }
         }
     }
-    return -1;
+
+    // None of the standard sizes, which are all powers of two: a phrase of 24
+    // beats, or a saved loop that was set by hand. Upstream returns -1 here.
+    // The loop size widget cannot show -1; it falls back to its minimum and
+    // writes that back, so the size read 1/32 for every such loop, and since
+    // it no longer matched the loop, changing it (loop_halve, loop_double, the
+    // widget itself) did not resize the loop any more.
+    // Return the real length in beats instead. beatloop_size takes any value
+    // between the smallest and the largest standard size, so the loop is then
+    // shown with its true length and can be halved and doubled like any other.
+    double beats = mixxx::phraseLengthInBeats(pBeats, startPosition, endPosition);
+    const double rounded = std::round(beats);
+    if (std::abs(beats - rounded) < 1e-6) {
+        beats = rounded; // on the beatgrid: a whole number, not 23.9999999
+    }
+    const double maxBeatLoopSize =
+            s_dBeatSizes[sizeof(s_dBeatSizes) / sizeof(s_dBeatSizes[0]) - 1];
+    if (beats < s_dBeatSizes[0] || beats > maxBeatLoopSize) {
+        return -1;
+    }
+    return beats;
 }
 
 void LoopingControl::updateBeatLoopingControls() {
