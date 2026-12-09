@@ -257,7 +257,8 @@ Decks taktsynchron laufen oder um wie viele Schläge sie versetzt sind.
 - **Rendering:** eigener Knoten `WaveformRenderDownbeat` **nach**
   `WaveformRenderBeat` (Play- und Slip-Pfad), damit `waveformrenderbeat.cpp`
   unangetastet bleibt und die Downbeat-Linie ihre eigene Farbe/Breite bekommt
-  (3 px, auf dem Beat zentriert). Die Taktphase wird einmal für den ersten
+  (2 px, auf dem Beat zentriert; bis 2026-12-09 waren es 3 px, das war Raik
+  zu dick). Die Taktphase wird einmal für den ersten
   sichtbaren Beat berechnet und dann nur noch hochgezählt.
 - **Skin (nur LateNight):** `<DownbeatColor>` im `<Visual>`-Knoten (Default im
   Renderer `#4dd2ff`, falls ein Skin die Farbe nicht setzt),
@@ -297,17 +298,36 @@ Phrase hat ihren eigenen Anfang und ihre eigene Länge, es gibt kein Raster.
   (`[Skin],edit_phrases`, startet immer aus). Editieren schaltet die Anzeige
   mit ein, Ausblenden beendet das Editieren (`SkinControls`).
 - **Bedienung im Editiermodus**, auch bei laufendem Deck:
-  - Doppelklick auf freie Waveform legt eine Phrase von 32 Beats an und öffnet
-    das Typ-Menü. Wird das Menü ohne Auswahl geschlossen, verschwindet die
-    Phrase wieder. Reicht der Platz bis zur nächsten Phrase oder zum Track-Ende
-    nicht für 32 Beats, wird sie entsprechend kürzer.
-  - Die getönte Leiste am oberen Rand einer Phrase verschiebt sie, die beiden
-    Enden (6 px) ändern die Länge. Der Rest der Fläche scratcht wie immer —
-    sonst ließe sich ein lückenlos markierter Track im Editiermodus nicht mehr
-    mit der Maus durchscrollen.
+  - Doppelklick auf freie Waveform legt eine Phrase von 32 Beats an, **ohne
+    Menü**. Den Typ bestimmt eine Regel (`phraseTypeForNewPhrase`): der zuletzt
+    gewählte Typ, nach einem Drop ein Groove, nach einem Start von Mixxx ein
+    Intro. „Zuletzt gewählt" ist der Typ der zuletzt angelegten oder der im
+    Menü zuletzt umgestellten Phrase, deckübergreifend. Die erste Fassung
+    öffnete beim Anlegen das Typ-Menü; das hat Raik beim Durchmarkieren
+    genervt (2026-12-09). Reicht der Platz bis zur nächsten Phrase oder zum
+    Track-Ende nicht für 32 Beats, wird die Phrase entsprechend kürzer.
+  - Ziehen an einer Phrase **verschiebt sie, auf ihrer ganzen Höhe**
+    (Mauszeiger: Links-rechts-Doppelpfeil); die beiden Enden (6 px) ändern
+    die Länge (Doppelpfeil mit Mittelstrich, damit man beides unterscheidet).
+    Die erste Fassung verschob nur über die getönte Leiste am oberen Rand;
+    die Leiste ist seit 2026-12-09 nur noch das Kennzeichen des Editiermodus.
+  - **Die Maus bewegt den Track im Editiermodus nicht**: kein Scratchen mit
+    der linken, kein Pitch-Bend mit der rechten Taste. In der ersten Fassung
+    scratchte der Rest der Fläche weiter, damit man mit der Maus scrollen
+    kann; Raik bewegt Decks aber mit dem Controller und wollte beim Editieren
+    kein versehentliches Verschieben (2026-12-09).
+  - **Phrasen dürfen vor dem Track-Anfang beginnen** (anlegen, verschieben,
+    Anfang ziehen): Ein Track fängt oft mitten in einer Phrase an, und die ist
+    nur vollständig, wenn sie vor dem Audio beginnt. Das Beatgrid läuft dort
+    weiter, Quantize und Beat-Zählung funktionieren also. Grenze ist
+    `PhraseLayout::earliestStart()`: so weit vor dem Anfang, wie der Track
+    lang ist. In der DB stehen dann negative Positionen; `PhrasesDAO` liest
+    sie deshalb nicht über `fromEngineSamplePosMaybeInvalid()`, das −1 als
+    „keine Position" deutet.
   - Doppelklick oder Rechtsklick auf eine Phrase öffnet das Menü (Typ ändern,
     löschen).
   - Bei eingeschaltetem Quantize rasten Anfang und Ende auf Beats ein.
+  - Den Typ einer Phrase ändert man nachträglich über ihr Menü.
   - Bei ausgeschaltetem Editiermodus verhält sich die Waveform wie vorher, der
     Doppelklick legt dann wieder eine ETA Note an.
 - **Phrase loopen:** Control `phrase_loop` pro Deck (`LoopingControl`). Ein
@@ -317,6 +337,14 @@ Phrase hat ihren eigenen Anfang und ihre eigene Länge, es gibt kein Raster.
   Phrasen-Loop. In einer Lücke oder ohne Phrasen passiert nichts. Vorbild ist
   djays Loop-Länge „Phrase". Gedacht für Shift + Loop-Encoder-Druck am
   Inpulse 500 (dort lag bisher `beatloop_4_activate`).
+  **Vor dem Setzen muss `emit loopReset()` stehen.** `CueControl` hält den
+  zuletzt gespielten gespeicherten Loop (Loop auf einem Hotcue) an den aktiven
+  Loop gebunden, damit Anpassen des Loops den Hotcue anpasst. Ohne das Lösen
+  dieser Bindung galt der Phrasen-Loop als geänderter Hotcue-Loop: Am
+  2026-12-09 hat das Raiks Loop auf Hotcue 8 in „Jojee – Wünsch dir was"
+  zerstört (aus dem DB-Backup wiederhergestellt). Abgesichert durch
+  `LoopingControlTest.PhraseLoop_DoesNotRewriteASavedLoop`. Jede künftige
+  Funktion, die einen *neuen* Loop setzt, braucht dasselbe.
 - **Pre-Align:** Control `phrase_prealign` pro Deck (`PhraseControl`), Vorbild
   djays gleichnamige Funktion. Man setzt es auf eine Engine-Sample-Position
   innerhalb einer Phrase; das Deck springt dann so, dass diese Phrase in dem
@@ -346,12 +374,67 @@ Phrase hat ihren eigenen Anfang und ihre eigene Länge, es gibt kein Raster.
     die Position, mit der dessen nächster Puffer beginnt, und der eigene Seek
     greift am Anfang desselben Puffers. Nur wenn zwischen Lesen und Seek ein
     Callback fällt, ist man einen Puffer daneben.
-  - Der Sprung ist ein gewöhnlicher Seek (`seekAbs`): Mit Quantize und
-    laufendem Deck hält Mixxx dabei wie immer die Beat-Phase zum anderen Deck.
+  - Der Sprung ist ein **exakter** Seek (`seekExact`). Die erste Fassung nahm
+    den gewöhnlichen (`seekAbs`); der wird bei Quantize und laufendem Deck
+    nachträglich um bis zu einen halben Beat verschoben, damit die Beats in
+    Phase mit dem anderen Deck liegen. Bei unterschiedlichem Tempo machte das
+    die Ausrichtung kaputt (im Test 0,2 s daneben). Bei gleichem Tempo und
+    Phrasen auf dem Grid liegen die Beats an der exakten Stelle ohnehin in
+    Phase.
   - Liegt die Phrase näher am Track-Anfang als der Abstand, landet das Deck
     vor dem Track-Anfang und läuft von dort hinein. Hat das andere Deck keinen
     Wechsel mehr vor sich (keine Phrasen, oder hinter der letzten), passiert
     nichts.
+- **Phrasen-Snap (2026-12-08):** dritter globaler Schalter **SNAP**
+  (`[Skin],snap_phrases`, wird gespeichert). Solange er an ist, zieht das
+  Bewegen eines **spielenden** Decks den Anfang einer seiner Phrasen auf das
+  Ende einer Phrase eines anderen spielenden Decks, sobald beide näher als das
+  Fangfenster zusammenkommen (Vorgabe ±250 ms, `SnapWindowMs` unter
+  `[Phrases]` in `mixxx.cfg`). Pre-Align von Hand, mit Magnet. Das Fenster
+  ist ein fester Zeitwert und hängt nicht vom Zoom der Waveform ab; die
+  ersten ±150 ms waren Raik beim Probieren am Jogwheel zu eng.
+  - **Sitzt in der Engine** (`PhraseControl::updateSnap`, alle 20 ms per
+    Timer), nicht in der Maus-Behandlung: Raik bewegt Decks mit dem Jogwheel.
+    Es wirkt damit für jede Eingabe, die das Deck schneller oder langsamer
+    laufen lässt oder scratcht.
+  - **„Wird bewegt" heißt:** Das Deck scratcht, oder seine Geschwindigkeit
+    weicht von der ab, die sein Tempo verlangt (Jog-Nudge, auslaufender
+    Scratch). Nur ein solches Deck springt je. Ein Deck, das einfach spielt,
+    behält seinen Zeitabstand zu jedem anderen und kommt nie von selbst in
+    ein Fangfenster — deshalb springt das laufende, hörbare Deck nicht, wenn
+    man das andere bewegt.
+  - **Ablauf:** Ins Fenster geschoben rastet es sofort (hör- und sichtbar)
+    und ein zweites Mal exakt, sobald die Geschwindigkeit 80 ms lang wieder
+    normal ist. Beim Scratchen rastet es erst beim Loslassen. Innerhalb des
+    Fensters endet jede Bewegung also eingerastet; wer einen kleinen Versatz
+    will, schaltet SNAP aus.
+  - **Verglichen wird der ganze Track**, nicht der sichtbare Ausschnitt: alle
+    Phrasenanfänge des bewegten Decks gegen alle Phrasenenden der anderen,
+    die diese **noch vor sich** haben (`PhraseAlignment::closestStartToEnd`).
+    Gerechnet wird wie bei Pre-Align in Echtzeit, der Sprung ist ein exakter
+    Seek.
+  - **Bekannte Grenzen:** Sprünge per Beatjump oder Hotcue zählen nicht als
+    Bewegung und rasten nicht. Mit Sync-Lock und Phrasen, die nicht auf dem
+    Beatgrid liegen, können sich Snap (exakte Zeit) und Sync (Beat-Phase)
+    gegenseitig nachregeln; mit Phrasen auf dem Grid verlangen beide dasselbe.
+- **Hervorhebung zusammenfallender Phrasen:** Fällt das Ende einer Phrase auf
+  den Anfang einer Phrase eines anderen Decks (Toleranz 15 ms,
+  `PhraseStyle::kCoincideToleranceSeconds`), pulsieren beide mit glühendem
+  Rand in ihrer Farbe — in der scrollenden Waveform (`WaveformRenderPhrases`,
+  Verlaufsflächen nach innen) und im Phrasen-Streifen. Hier zählen alle Paare
+  über den ganzen Track, auch bereits gespielte. Die Menge kommt für alle
+  Anzeigen aus `PhraseAlignmentSnapshot` (`src/waveform/`), damit sie dasselbe
+  hervorheben und im Takt pulsieren. Die Decks werden dort mit der Position
+  des letzten Callbacks gelesen (`VisualPlayPosition::getEnginePlayPos`), die
+  für alle Decks zum selben Moment gehört.
+- **Phrasen-Streifen:** neues Skin-Widget `<PhraseTimeline>`
+  (`WPhraseTimeline`), in LateNight direkt unter den Waveforms, sichtbar mit
+  PHRASES. Eine Zeile pro Deck mit geladenem Track, alle Phrasen des ganzen
+  Tracks als Blöcke in Typfarbe, gemeinsame Echtzeit-Achse mit „Jetzt"-Linie.
+  Kanten, die übereinander liegen, werden im selben Moment erreicht, bei
+  jedem Tempo. Der Maßstab passt sich so an, dass immer alle Tracks ganz
+  hineinpassen. Vorbild ist der Streifen in djays „Phrase Meter", der aber
+  nur einen Ausschnitt um die aktuelle Stelle zeigt.
 - **Keine Überlappung, Lücken erlaubt.** Die Regeln stehen als reine Funktionen
   in `mixxx::PhraseLayout` (`src/track/phrase.h`) und sind in
   `src/test/phrase_test.cpp` getestet: Eine Phrase stoppt beim Verschieben und
@@ -374,14 +457,34 @@ Phrase hat ihren eigenen Anfang und ihre eigene Länge, es gibt kein Raster.
   Label (`Layer::Frame`) liegen über Waveform und Beatgrid, aber unter Notes
   und Marks. Das Label klebt am linken Rand, solange die Phrase sichtbar ist.
 - **Loops und ETA Notes weichen aus**, solange ein Track sichtbare Phrasen hat:
-  Der Loop-Bereich beginnt unter der Titelleiste und endet über der unteren
-  Rahmenlinie (`WaveformRenderMarkRange::setVerticalInsets`), die Note-Stapel
-  beginnen unter der Titelleiste (`WaveformRenderNotes::setTopInset`). Beides
-  setzt `WaveformWidget::paintGL()` pro Frame. In der Mini-Waveform ist der
-  Loop entsprechend 3 px kleiner.
+  Loop-Markierungen beginnen unter der Titelleiste und enden genau vor der
+  unteren Rahmenlinie, ohne Abstand und ohne sie zu überdecken
+  (`PhraseStyle::kLoopBottomInset` = Rahmenstärke), die Note-Stapel beginnen
+  unter der Titelleiste (`WaveformRenderNotes::setTopInset`).
+  `WaveformWidget::paintGL()` setzt das pro Frame. Das gilt für **beide Arten
+  von Loop-Markierung**: den aktiven Loop (`WaveformRenderMarkRange`,
+  `setVerticalInsets`) und die gespeicherten Loop-Cues, die
+  `WaveformRenderMark` als Verlauf vom oberen und unteren Rand zeichnet
+  (`setRangeInsets`). Die zweite Art war zunächst übersehen und überdeckte
+  genau die obere und untere Rahmenlinie der Phrasen (2026-12-09). In der
+  Mini-Waveform bleiben beide Arten 3 px vom Rand weg, zwischen den Streifen.
 - **Mini-Waveform:** `WOverview::drawPhrases()`, gezeichnet vor den
-  Loop-Bereichen. Das Label kürzt sich nach Platz: „Drop · 32", dann „DR 32",
-  dann „DR", dann nichts. Editieren geht dort nicht.
+  Loop-Bereichen. Eine Phrase ist dort **nur durch je einen 2 px hohen
+  Streifen oben und unten** markiert, ohne Tönung und ohne Seitenlinien, damit
+  die Waveform ganz sichtbar bleibt (Raiks Wunsch 2026-12-09; die erste
+  Fassung hatte Rahmen und Tönung). Die Streifen enden einen Pixel vor dem
+  Phrasenende, damit gleichfarbige Nachbarn getrennt bleiben. Dazu
+  **angedeutete Teiler**: am Anfang einer Phrase eine Linie von oben über ein
+  Viertel der Höhe, am Ende eine von unten über ein Viertel
+  (`kOverviewTickFraction`). Das Label kürzt
+  sich nach Platz: „Drop · 32", dann „DR 32", dann „DR", dann nichts.
+  Editieren geht dort nicht.
+- **Oberer Rand in Phrasenfarbe:** Die Label-Zeile (16 px) ist immer in der
+  Typfarbe gefüllt (55 %, im Editiermodus 85 %), daran liest man die Section
+  ab (Raiks Wunsch 2026-12-09; vorher nur im Editiermodus getönt).
+- **Zurückhaltend gezeichnet:** Rahmen 1 px, Tönung 6 % Deckkraft. Die erste
+  Fassung (2 px, 13 %) war Raik „überpräsent" (2026-12-09) — die Phrasen sind
+  eine Ebene über der Waveform, nicht die Hauptsache darauf.
 - **Gemeinsame Maße** (Rahmenstärke, Titelleistenhöhe, Greifzone, Deckkraft) in
   `src/waveform/phrasestyle.h`. Renderer und Maus-Trefferprüfung in
   `WWaveformViewer` lesen dieselben Konstanten, damit Gezeichnetes und
@@ -392,18 +495,21 @@ Phrase hat ihren eigenen Anfang und ihre eigene Länge, es gibt kein Raster.
 - **Dateien:** neu `src/track/phrase.{h,cpp}`,
   `src/library/dao/phrasesdao.{h,cpp}`, `src/waveform/phrasestyle.h`,
   `src/engine/controls/phrasecontrol.{h,cpp}`, `src/test/phrasecontrol_test.cpp`,
+  `src/waveform/phrasealignmentsnapshot.{h,cpp}`, `src/widget/wphrasetimeline.{h,cpp}`,
   `src/waveform/renderers/allshader/waveformrenderphrases.{h,cpp}`,
   `src/test/phrase_test.cpp`; geändert `res/schema.xml`,
   `src/database/mixxxdb.cpp`, `src/track/track.{h,cpp}`,
   `src/library/dao/trackdao.{h,cpp}` (ctor nimmt zusätzlich `PhrasesDAO&`),
   `src/library/trackcollection.{h,cpp}`,
   `src/library/scanner/libraryscanner.{h,cpp}`, `src/skin/skincontrols.{h,cpp}`,
-  `src/engine/controls/loopingcontrol.{h,cpp}`, `src/engine/enginebuffer.cpp`,
+  `src/engine/controls/loopingcontrol.{h,cpp}`, `src/engine/enginebuffer.{h,cpp}`,
+  `src/skin/legacy/legacyskinparser.{h,cpp}`, `res/skins/LateNight/skin.xml`,
   `src/test/looping_control_test.cpp`,
   `src/skin/legacy/tooltips.cpp`, `src/widget/wwaveformviewer.{h,cpp}`,
   `src/widget/woverview.{h,cpp}`,
   `src/waveform/widgets/allshader/waveformwidget.{h,cpp}`,
   `src/waveform/renderers/allshader/waveformrendermarkrange.{h,cpp}`,
+  `src/waveform/renderers/allshader/waveformrendermark.{h,cpp}`,
   `src/waveform/renderers/allshader/waveformrendernotes.{h,cpp}`,
   `src/test/trackdao_test.cpp`, `res/skins/LateNight/toolbar.xml`,
   `CMakeLists.txt`.
