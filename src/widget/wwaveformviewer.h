@@ -122,10 +122,6 @@ class WWaveformViewer : public WWidget, public TrackDropTarget {
     };
     ControlProxy* m_pShowPhrases;
     ControlProxy* m_pEditPhrases;
-    // Pre-align: Ctrl + click on a phrase, with or without edit mode. The
-    // deck seeks so that this phrase starts together with the next phrase
-    // change on the other deck (see PhraseControl).
-    ControlProxy* m_pPhrasePreAlign;
     // The phrase a left press grabbed and where. Null while no phrase is
     // being moved or resized.
     PhrasePointer m_pPressedPhrase;

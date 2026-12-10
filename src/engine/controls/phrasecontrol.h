@@ -2,6 +2,7 @@
 
 #include <QElapsedTimer>
 #include <QTimer>
+#include <array>
 #include <memory>
 
 #include "engine/controls/enginecontrol.h"
@@ -30,6 +31,75 @@ class PhraseControl : public EngineControl {
     void setSnapWindowSeconds(double seconds) {
         m_snapWindowSeconds = seconds;
     }
+
+    // What PhraseProgram needs from a deck (see engine/phraseprogram.h).
+    // Engine thread, between two audio callbacks.
+
+    /// Where the deck is and how it moves.
+    struct ProgramTransport {
+        /// False without a track.
+        bool valid{false};
+        /// The position the next buffer starts at, in frames.
+        double position{0.0};
+        /// How many frames of the track a second of real time took in the
+        /// last buffer, tempo and jog wheel included. 0 if it stood still,
+        /// negative in reverse.
+        double framesPerSecond{0.0};
+        /// The same for a deck that plays at its tempo setting: what it will
+        /// do once started.
+        double idleFramesPerSecond{0.0};
+        bool playing{false};
+        /// Also as soon as a scratch control is switched on, before the
+        /// engine has processed a buffer with it.
+        bool scratching{false};
+        bool reverse{false};
+        bool loopEnabled{false};
+        /// Changes with every jump. Not with the small corrections that
+        /// line up beats, nor when slip mode puts the deck where it would
+        /// have played to anyway.
+        quint32 seekSerial{0};
+        /// Where a jump put the deck last, while the deck is still close to
+        /// that place; invalid (NaN) otherwise. See isInQuietZone().
+        double quietFrom{0.0};
+        double quietLength{0.0};
+
+        /// Whether `point` lies shortly behind the place a jump put the deck.
+        /// Then the deck has not really played up to that point.
+        bool isInQuietZone(double point) const {
+            return quietFrom <= position && point > quietFrom &&
+                    point <= quietFrom + quietLength;
+        }
+    };
+    ProgramTransport programTransport(double engineSampleRate);
+    /// Jumps exactly to `position` (in frames) and starts the deck if it is
+    /// not playing, without lining anything up.
+    void programJump(double position);
+    /// The same for a deck that stands still, and it stays silent until it
+    /// has played up to `audibleFrom`, a moment behind `position`.
+    void programStartMuted(double position, double audibleFrom);
+    /// Arms a single seamless jump: when the deck, playing forward, reaches
+    /// `trigger`, it continues at `target` like at the end of a loop. Not
+    /// taken while a loop is active.
+    void programArmJump(double trigger, double target);
+    void programDisarmJump();
+    /// True once after the armed jump was taken.
+    bool programTakeJumpTaken();
+    /// Makes isInQuietZone() true for points shortly behind `position`, as
+    /// if the deck had jumped there.
+    void programSetQuietZone(double position);
+    /// The positions this deck may be made to jump to soon. They are kept
+    /// ready in the read cache like hotcues are; a jump to a place that is
+    /// not in the cache is followed by a moment of silence.
+    static constexpr int kMaxProgramTargets = 4;
+    void programSetTargets(const double* pPositions, int count);
+
+    void hintReader(gsl::not_null<HintVector*> pHintList) override;
+
+    void process(const double rate,
+            mixxx::audio::FramePos currentPosition,
+            const std::size_t bufferSize) override;
+    void notifySeek(mixxx::audio::FramePos position) override;
+    void trackLoaded(TrackPointer pNewTrack) override;
 
   private slots:
     /// `phrase_prealign`: set to an engine sample position inside a phrase of
@@ -68,6 +138,23 @@ class PhraseControl : public EngineControl {
     std::unique_ptr<ControlObject> m_pCOPreAlign;
     std::unique_ptr<ControlObject> m_pCOGoto;
     std::unique_ptr<ControlProxy> m_pPlay;
+    std::unique_ptr<ControlProxy> m_pLoopEnabled;
+    std::unique_ptr<ControlProxy> m_pSlipEnabled;
+    /// Slip mode at the end of the last buffer.
+    bool m_bSlipWasEnabled{false};
+
+    // For PhraseProgram. The number of the deck from 0, -1 for players that
+    // take no part (samplers, preview deck).
+    int m_programDeck{-1};
+    /// Track frames per output frame in the last buffer.
+    double m_lastRate{0.0};
+    quint32 m_seekSerial{0};
+    double m_quietFrom;
+    std::array<double, kMaxProgramTargets> m_programTargets{};
+    int m_programTargetCount{0};
+    std::unique_ptr<ControlProxy> m_pScratch2Enable;
+    std::unique_ptr<ControlProxy> m_pScratchPositionEnable;
+    std::unique_ptr<ControlProxy> m_pReverse;
 
     // Phrase snap. The mode is switched by `[Skin],snap_phrases`, for all
     // decks at once. While it is on and this deck is playing, moving the deck

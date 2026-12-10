@@ -38,6 +38,20 @@ class LoopingControl : public EngineControl {
             mixxx::audio::FramePos currentPosition,
             mixxx::audio::FramePos* pTargetPosition);
 
+    // A single programmed jump (fork feature, see engine/phraseprogram.h):
+    // when playing forward reaches `trigger`, reading goes on at `target` -
+    // by the same means as the wrap-around of a loop, so just as seamless,
+    // but only once. Loops come first: while a loop is enabled the jump is
+    // not offered. Engine thread, between two callbacks.
+    void setProgramJump(mixxx::audio::FramePos trigger, mixxx::audio::FramePos target);
+    void clearProgramJump();
+    // True once after the jump has been taken.
+    bool takeProgramJumpTaken();
+    // Called by ReadAheadManager when it has jumped at a trigger that
+    // nextTrigger() handed out.
+    void notifyTriggerReached(mixxx::audio::FramePos trigger,
+            mixxx::audio::FramePos target);
+
     // hintReader will add to hintList hints both the loop in and loop out
     // sample, if set.
     void hintReader(gsl::not_null<HintVector*> pHintList) override;
@@ -227,6 +241,10 @@ class LoopingControl : public EngineControl {
     RateControl* m_pRateControl;
     ControlObject* m_pPlayButton;
     ControlObject* m_pRepeatButton;
+
+    mixxx::audio::FramePos m_programJumpTrigger;
+    mixxx::audio::FramePos m_programJumpTarget;
+    bool m_bProgramJumpTaken{false};
 
     bool m_bLoopingEnabled;
     bool m_bLoopRollActive;

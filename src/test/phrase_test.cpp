@@ -383,19 +383,21 @@ TEST(PhraseAlignmentTest, alignedPositionMakesTheMatchExactAcrossTempos) {
     EXPECT_NEAR(0.0, match.offsetSeconds, 1e-9);
 }
 
-TEST(PhraseAlignmentTest, collectCoincidingFindsEndsOnStartsInBothDirections) {
-    // Deck a: 0-32, 32-64. Deck b is 32 beats behind in its own track:
-    // b's 0-32 ends when a's 32-64 ends... and b's start 0 falls on a's end 32.
+TEST(PhraseAlignmentTest, collectCoincidingMarksOnlyThePhraseThatEnds) {
+    // Deck a: 0-32, 32-64. Deck b is 32 beats behind in its own track, so
+    // a's end 32 falls on b's start 0.
     const auto a = makeDeck({makePhrase(0, 32), makePhrase(32, 64), makePhrase(200, 232)}, 40);
     const auto b = makeDeck({makePhrase(0, 32), makePhrase(40, 50)}, 8);
     QSet<const Phrase*> ofA;
     QSet<const Phrase*> ofB;
     mixxx::PhraseAlignment::collectCoinciding(a, b, 0.015, &ofA, &ofB);
-    // a: end 32 is -8 beats away; b: start 0 is -8 beats away -> pair.
+    // a: end 32 is -8 beats away; b: start 0 is -8 beats away -> a's first
+    // phrase has a successor on b. b's first phrase is that successor and is
+    // not marked for it.
     // a: end 64 is 24 beats away; b: start 40 is 32 beats away -> no.
     // b: end 32 is 24 beats away; a: start ... 32 is -8, 200 is 160 -> no.
     EXPECT_TRUE(ofA.contains(a.phrases.at(0).get()));
-    EXPECT_TRUE(ofB.contains(b.phrases.at(0).get()));
+    EXPECT_FALSE(ofB.contains(b.phrases.at(0).get()));
     EXPECT_FALSE(ofA.contains(a.phrases.at(1).get()));
     EXPECT_FALSE(ofA.contains(a.phrases.at(2).get()));
     EXPECT_FALSE(ofB.contains(b.phrases.at(1).get()));
@@ -407,6 +409,20 @@ TEST(PhraseAlignmentTest, collectCoincidingFindsEndsOnStartsInBothDirections) {
     mixxx::PhraseAlignment::collectCoinciding(a, shifted, 0.015, &noneA, &noneB);
     EXPECT_TRUE(noneA.isEmpty());
     EXPECT_TRUE(noneB.isEmpty());
+}
+
+TEST(PhraseAlignmentTest, collectCoincidingMarksTheSuccessorIfItHasOneItself) {
+    // a's 0-32 ends on b's start 0, and b's 0-32 in turn ends on a's start 64
+    // (a is 32 beats ahead): both have a successor on the other deck.
+    const auto a = makeDeck({makePhrase(0, 32), makePhrase(64, 96)}, 40);
+    const auto b = makeDeck({makePhrase(0, 32)}, 8);
+    QSet<const Phrase*> ofA;
+    QSet<const Phrase*> ofB;
+    mixxx::PhraseAlignment::collectCoinciding(a, b, 0.015, &ofA, &ofB);
+    EXPECT_TRUE(ofA.contains(a.phrases.at(0).get()));
+    EXPECT_TRUE(ofB.contains(b.phrases.at(0).get()));
+    // a's last phrase is a successor only.
+    EXPECT_FALSE(ofA.contains(a.phrases.at(1).get()));
 }
 
 TEST(PhraseTest, typeForNewPhraseFollowsTheLastTypeExceptAfterADrop) {

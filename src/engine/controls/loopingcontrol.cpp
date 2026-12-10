@@ -530,6 +530,15 @@ mixxx::audio::FramePos LoopingControl::nextTrigger(bool reverse,
         }
     }
 
+    // A programmed jump, unless a loop is active: playing forward up to the
+    // trigger continues at the target.
+    if (!m_bLoopingEnabled && !reverse && m_programJumpTrigger.isValid() &&
+            m_programJumpTarget.isValid() &&
+            currentPosition <= m_programJumpTrigger) {
+        *pTargetPosition = m_programJumpTarget;
+        return m_programJumpTrigger;
+    }
+
     // Return trigger if repeat is enabled
     if (m_pRepeatButton->toBool()) {
         const FrameInfo info = frameInfo();
@@ -543,6 +552,33 @@ mixxx::audio::FramePos LoopingControl::nextTrigger(bool reverse,
     }
 
     return mixxx::audio::kInvalidFramePos;
+}
+
+void LoopingControl::setProgramJump(mixxx::audio::FramePos trigger,
+        mixxx::audio::FramePos target) {
+    m_programJumpTrigger = trigger;
+    m_programJumpTarget = target;
+}
+
+void LoopingControl::clearProgramJump() {
+    m_programJumpTrigger = mixxx::audio::kInvalidFramePos;
+    m_programJumpTarget = mixxx::audio::kInvalidFramePos;
+}
+
+bool LoopingControl::takeProgramJumpTaken() {
+    const bool taken = m_bProgramJumpTaken;
+    m_bProgramJumpTaken = false;
+    return taken;
+}
+
+void LoopingControl::notifyTriggerReached(mixxx::audio::FramePos trigger,
+        mixxx::audio::FramePos target) {
+    if (!m_bLoopingEnabled && m_programJumpTrigger.isValid() &&
+            trigger == m_programJumpTrigger && target == m_programJumpTarget) {
+        // Once only.
+        clearProgramJump();
+        m_bProgramJumpTaken = true;
+    }
 }
 
 mixxx::audio::FramePos LoopingControl::getTrackFrame() const {
@@ -1248,6 +1284,8 @@ void LoopingControl::setLoopingEnabled(bool enabled) {
 
 void LoopingControl::trackLoaded(TrackPointer pNewTrack) {
     m_pTrack = pNewTrack;
+    clearProgramJump();
+    m_bProgramJumpTaken = false;
     mixxx::BeatsPointer pBeats;
     if (pNewTrack) {
         pBeats = pNewTrack->getBeats();

@@ -26,6 +26,7 @@
 #include "engine/enginevumeter.h"
 #include "engine/engineworkerscheduler.h"
 #include "engine/enginexfader.h"
+#include "engine/phraseprogram.h"
 #include "engine/sidechain/enginesidechain.h"
 #include "engine/sync/enginesync.h"
 #include "mixer/playermanager.h"
@@ -501,6 +502,15 @@ void EngineMixer::process(const std::size_t bufferSize) {
 
     if (m_pEngineEffectsManager) {
         m_pEngineEffectsManager->onCallbackStart();
+    }
+
+    // Programmed jumps between phrases look at where the decks are and move
+    // them, so they come before the decks are processed - and on this thread
+    // alone, the decks may be processed in parallel afterwards.
+    if (m_sampleRate.isValid()) {
+        PhraseProgram::instance().process(
+                static_cast<double>(iFrames) / m_sampleRate.value(),
+                m_sampleRate.value());
     }
 
     // Prepare all channels for output

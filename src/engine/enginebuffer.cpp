@@ -54,6 +54,13 @@ constexpr int kPlaypositionUpdateRate = 15; // updates per second
 
 const QString kAppGroup = QStringLiteral("[App]");
 
+// A programmed start (seekExactAndPlayMutedUntil) is silent for two buffers at
+// most. If the position it waits for is farther away than this many, the deck
+// has been taken somewhere else in the meantime and the silence is called off.
+constexpr double kMaxMutedBuffers = 4.0;
+// The fade at the end of that silence, about 3 ms.
+constexpr std::size_t kMuteRampFrames = 128;
+
 } // anonymous namespace
 
 EngineBuffer::EngineBuffer(const QString& group,
@@ -757,6 +764,37 @@ void EngineBuffer::seekExact(mixxx::audio::FramePos position) {
     doSeekPlayPos(position, SEEK_EXACT);
 }
 
+void EngineBuffer::seekExactAndPlay(mixxx::audio::FramePos position) {
+    DEBUG_ASSERT(position.isValid());
+    doSeekPlayPos(position, SEEK_EXACT);
+    if (m_playButton->toBool()) {
+        return;
+    }
+    // What slotControlPlayRequest() does, except for requestSyncPhase().
+    const bool verifiedPlay = updateIndicatorsAndModifyPlay(true, false);
+    m_playButton->setAndConfirm(verifiedPlay ? 1.0 : 0.0);
+}
+
+void EngineBuffer::seekExactAndPlayMutedUntil(mixxx::audio::FramePos position,
+        mixxx::audio::FramePos audibleFrom) {
+    DEBUG_ASSERT(audibleFrom.isValid());
+    seekExactAndPlay(position);
+    m_muteUntilPos = audibleFrom;
+}
+
+void EngineBuffer::setProgramJump(mixxx::audio::FramePos trigger,
+        mixxx::audio::FramePos target) {
+    m_pLoopingControl->setProgramJump(trigger, target);
+}
+
+void EngineBuffer::clearProgramJump() {
+    m_pLoopingControl->clearProgramJump();
+}
+
+bool EngineBuffer::takeProgramJumpTaken() {
+    return m_pLoopingControl->takeProgramJumpTaken();
+}
+
 double EngineBuffer::fractionalPlayposFromAbsolute(mixxx::audio::FramePos absolutePlaypos) {
     if (!m_trackEndPositionOld.isValid()) {
         return 0.0;
@@ -1178,7 +1216,43 @@ void EngineBuffer::processTrackLocked(
         // towards zero.
         // If it turns out that ramping is required be aware that the end
         // or start may pass in the middle of the buffer.
+
+        if (m_muteUntilPos.isValid()) {
+            // A programmed start: silent up to the position the deck has to
+            // begin with, see seekExactAndPlayMutedUntil().
+            const std::size_t frames = bufferSize / m_channelCount;
+            const double framesToGo = rate > 0
+                    ? (m_muteUntilPos - playpos_old) / rate
+                    : -1.0;
+            if (framesToGo <= 0 || framesToGo > kMaxMutedBuffers * frames) {
+                // Reached, or the deck was taken somewhere else meanwhile.
+                m_muteUntilPos = mixxx::audio::kInvalidFramePos;
+            } else {
+                const std::size_t muted = std::min(frames,
+                        static_cast<std::size_t>(std::lround(framesToGo)));
+                // A few milliseconds of fade right in front of that
+                // position, so a sound that is already going on there does
+                // not start with a click.
+                const std::size_t ramp = muted < frames
+                        ? std::min<std::size_t>(kMuteRampFrames, muted)
+                        : 0;
+                SampleUtil::clear(pOutput, (muted - ramp) * m_channelCount);
+                for (std::size_t i = 0; i < ramp; ++i) {
+                    const auto gain = static_cast<CSAMPLE_GAIN>(i) /
+                            static_cast<CSAMPLE_GAIN>(ramp);
+                    CSAMPLE* pFrame = pOutput + (muted - ramp + i) * m_channelCount;
+                    for (int channel = 0; channel < m_channelCount; ++channel) {
+                        pFrame[channel] *= gain;
+                    }
+                }
+                if (muted < frames) {
+                    m_muteUntilPos = mixxx::audio::kInvalidFramePos;
+                }
+            }
+        }
     } else {
+        // The deck does not move: whatever was programmed to start is off.
+        m_muteUntilPos = mixxx::audio::kInvalidFramePos;
         // Pause
         if (m_bCrossfadeReady) {
             // We don't ramp here, since EnginePregain handles fades

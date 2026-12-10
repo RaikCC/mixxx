@@ -632,27 +632,6 @@ void WOverview::mousePressEvent(QMouseEvent* e) {
     if (m_pCurrentTrack == nullptr || trackSamples <= 0) {
         return;
     }
-    // Ctrl + click on a phrase pre-aligns the deck to it instead of seeking:
-    // the deck moves so that this phrase starts together with the next phrase
-    // change on the other deck (see PhraseControl).
-    if (e->button() == Qt::LeftButton &&
-            (e->modifiers() & Qt::ControlModifier) && hasVisiblePhrases()) {
-        // Inverse of the mapping in paintEvent().
-        const double offset = 1.0;
-        const double gain = static_cast<double>(length() - 2) / trackSamples;
-        const int pixel = m_orientation == Qt::Horizontal ? e->pos().x() : e->pos().y();
-        const PhrasePointer pPhrase = mixxx::PhraseLayout::phraseAt(
-                m_pCurrentTrack->getPhrases(),
-                mixxx::audio::FramePos::fromEngineSamplePos((pixel - offset) / gain));
-        if (pPhrase) {
-            ControlObject::set(ConfigKey(m_group, QStringLiteral("phrase_prealign")),
-                    pPhrase->getStartPosition().toEngineSamplePos());
-            m_bLeftClickDragging = false;
-            m_bTimeRulerActive = false;
-            update();
-            return;
-        }
-    }
     if (e->button() == Qt::LeftButton) {
         if (m_orientation == Qt::Horizontal) {
             m_iPickupPos = math_clamp(e->pos().x(), 0, width() - 1);

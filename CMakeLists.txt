@@ -1296,6 +1296,7 @@ add_library(
   src/engine/enginebuffer.cpp
   src/engine/enginedelay.cpp
   src/engine/enginemixer.cpp
+  src/engine/phraseprogram.cpp
   src/engine/engineobject.cpp
   src/engine/enginepregain.cpp
   src/engine/enginesidechaincompressor.cpp
@@ -1676,6 +1677,7 @@ add_library(
   src/waveform/renderers/waveformwidgetrenderer.cpp
   src/waveform/sharedglcontext.cpp
   src/waveform/phrasealignmentsnapshot.cpp
+  src/waveform/phraseprogramsteps.cpp
   src/waveform/visualplayposition.cpp
   src/waveform/visualsmanager.cpp
   src/waveform/vsyncthread.cpp
@@ -2816,6 +2818,8 @@ if(BUILD_TESTING)
     src/test/trackdao_test.cpp
     src/test/phrase_test.cpp
     src/test/phrasecontrol_test.cpp
+    src/test/phraseprogram_test.cpp
+    src/test/phraseprogramsteps_test.cpp
     src/test/trackexport_test.cpp
     src/test/trackmetadata_test.cpp
     src/test/trackmetadataexport_test.cpp

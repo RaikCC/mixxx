@@ -238,6 +238,25 @@ class EngineBuffer : public EngineObject {
 
     void seekAbs(mixxx::audio::FramePos);
     void seekExact(mixxx::audio::FramePos);
+    /// Seeks exactly to the position and starts the deck if it is not
+    /// playing - without the phase adjustment that pressing play brings with
+    /// quantize on, which would move the deck off that position again.
+    /// Engine thread, or the thread that would press play.
+    void seekExactAndPlay(mixxx::audio::FramePos);
+    /// seekExactAndPlay(position), and the deck stays silent until it has
+    /// played up to `audibleFrom`, a moment ahead of `position`. For a deck
+    /// that has to begin with a certain sound at a certain moment: the fade
+    /// every starting deck comes with and the warm-up of the time stretcher
+    /// are over when that sound comes, and nothing is heard of what lies in
+    /// front of it. Engine thread, between two callbacks.
+    void seekExactAndPlayMutedUntil(mixxx::audio::FramePos position,
+            mixxx::audio::FramePos audibleFrom);
+
+    // A single programmed jump, see LoopingControl::setProgramJump().
+    // Engine thread, between two callbacks.
+    void setProgramJump(mixxx::audio::FramePos trigger, mixxx::audio::FramePos target);
+    void clearProgramJump();
+    bool takeProgramJumpTaken();
 
     void verifyPlay();
 
@@ -474,6 +493,10 @@ class EngineBuffer : public EngineObject {
     QAtomicInt m_iSyncModeQueued;
     ControlValueAtomic<QueuedSeek> m_queuedSeek;
     bool m_previousBufferSeek = false;
+
+    /// The deck is silent until it reaches this position, see
+    /// seekExactAndPlayMutedUntil(). Invalid most of the time.
+    mixxx::audio::FramePos m_muteUntilPos;
 
     /// Indicates that no seek is queued
     static constexpr QueuedSeek kNoQueuedSeek = {mixxx::audio::kInvalidFramePos, SEEK_NONE};

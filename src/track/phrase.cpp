@@ -340,13 +340,11 @@ audio::FramePos alignedPosition(const Deck& own, const Deck& other, const Match&
 }
 
 namespace {
-// Adds the pairs in which a phrase of `ends` ends where a phrase of `starts`
-// starts.
+// Adds the phrases of `ends` that end where a phrase of `starts` starts.
 void collectEndsOnStarts(const Deck& ends,
         const Deck& starts,
         double toleranceSeconds,
-        QSet<const Phrase*>* pPhrasesOfEnds,
-        QSet<const Phrase*>* pPhrasesOfStarts) {
+        QSet<const Phrase*>* pPhrasesOfEnds) {
     for (const auto& pEndPhrase : ends.phrases) {
         const double endSeconds = ends.secondsUntil(pEndPhrase->getEndPosition());
         for (const auto& pStartPhrase : starts.phrases) {
@@ -354,7 +352,7 @@ void collectEndsOnStarts(const Deck& ends,
                     starts.secondsUntil(pStartPhrase->getStartPosition());
             if (std::abs(startSeconds - endSeconds) <= toleranceSeconds) {
                 pPhrasesOfEnds->insert(pEndPhrase.get());
-                pPhrasesOfStarts->insert(pStartPhrase.get());
+                break;
             }
         }
     }
@@ -369,8 +367,8 @@ void collectCoinciding(const Deck& a,
     if (!a.isValid() || !b.isValid() || !pPhrasesOfA || !pPhrasesOfB) {
         return;
     }
-    collectEndsOnStarts(a, b, toleranceSeconds, pPhrasesOfA, pPhrasesOfB);
-    collectEndsOnStarts(b, a, toleranceSeconds, pPhrasesOfB, pPhrasesOfA);
+    collectEndsOnStarts(a, b, toleranceSeconds, pPhrasesOfA);
+    collectEndsOnStarts(b, a, toleranceSeconds, pPhrasesOfB);
 }
 
 } // namespace PhraseAlignment

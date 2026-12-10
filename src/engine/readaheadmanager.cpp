@@ -131,6 +131,8 @@ SINT ReadAheadManager::getNextSamples(double dRate,
         if (m_pRateControl) {
             m_pRateControl->notifyWrapAround(loopTriggerPosition, targetPosition);
         }
+        // A programmed jump is taken only once and has to learn about it.
+        m_pLoopingControl->notifyTriggerReached(loopTriggerPosition, targetPosition);
         // TODO probably also useful for hotcue_X_indicator in CueControl::updateIndicators()
 
         // Jump to other end of loop or track.

@@ -63,8 +63,6 @@ WWaveformViewer::WWaveformViewer(
             PhraseStyle::kEditControl,
             this,
             ControlFlag::NoAssertIfMissing);
-    m_pPhrasePreAlign = new ControlProxy(
-            group, "phrase_prealign", this, ControlFlag::NoAssertIfMissing);
 
     connect(m_pNoteMenuPopup.get(),
             &WNoteMenuPopup::noteRemoved,
@@ -126,16 +124,6 @@ void WWaveformViewer::mousePressEvent(QMouseEvent* event) {
     m_mouseAnchor = event->pos();
 
     if (event->button() == Qt::LeftButton) {
-        // Ctrl + click on a phrase pre-aligns the deck to it instead of
-        // scratching, in any mode and also while playing.
-        if ((event->modifiers() & Qt::ControlModifier) && arePhrasesShown()) {
-            const PhraseHit hit = phraseAtPoint(event->pos());
-            if (hit.pPhrase) {
-                m_pPhrasePreAlign->set(
-                        hit.pPhrase->getStartPosition().toEngineSamplePos());
-                return;
-            }
-        }
         // Pressing a standing note arms a move/edit gesture instead of scratching
         // (concept section 6): dragging past a threshold moves the note, a click
         // without dragging opens its editor (decided on release). Only in the

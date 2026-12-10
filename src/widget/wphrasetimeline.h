@@ -1,10 +1,12 @@
 #pragma once
 
 #include <QColor>
+#include <QElapsedTimer>
 #include <QTimer>
 
 #include "preferences/usersettings.h"
 #include "track/phrase.h"
+#include "track/track_decl.h"
 #include "waveform/phrasealignmentsnapshot.h"
 #include "widget/wwidget.h"
 
@@ -28,8 +30,24 @@ class SkinContext;
 /// falls on the start of a phrase on another, in time - get a pulsing, glowing
 /// frame.
 ///
-/// A click on a block makes its deck jump to the start of that phrase, like a
-/// jump to a hotcue (`phrase_goto`, see PhraseControl).
+/// The mouse on the strip:
+///  - A click on a block makes its deck jump to the start of that phrase, like
+///    a jump to a hotcue (`phrase_goto`, see PhraseControl).
+///  - Dragging a row sideways moves its deck along, like dragging a scrolling
+///    waveform does, only much faster: the strip shows minutes.
+///  - Ctrl + click pre-aligns the deck to the phrase (`phrase_prealign`).
+///  - Shift + click programmes a step (see engine/phraseprogram.h): the first
+///    click picks the phrase whose end triggers it, the second the phrase
+///    whose start is jumped to. Letting go of Shift in between drops the
+///    half-made step. While Shift is held the block under the pointer glows.
+///  - A right click on a block removes a step, see
+///    PhraseProgramSteps::removeOneAt(). Shift + right click removes them all.
+///
+/// Programme steps are shown as pennants with the number of the step: a black
+/// one at the right end of the phrase that triggers it, pointing out of the
+/// block, and a white one at the left end of the phrase that is jumped to,
+/// pointing into it. The two phrases of the step that fires next pulse in
+/// their fill colour.
 ///
 /// The height can also be changed by dragging the top edge of the strip.
 ///
@@ -41,8 +59,8 @@ class WPhraseTimeline : public WWidget {
     WPhraseTimeline(QWidget* pParent, UserSettingsPointer pConfig);
     ~WPhraseTimeline() override;
 
-    /// Sees the mouse events of the whole application while the top edge is
-    /// being dragged, see beginResize().
+    /// Sees the mouse events of the whole application while the top edge or
+    /// a row is being dragged, see beginResize().
     bool eventFilter(QObject* pObject, QEvent* pEvent) override;
 
     void setup(const QDomNode& node, const SkinContext& context);
@@ -80,8 +98,17 @@ class WPhraseTimeline : public WWidget {
     };
     Layout computeLayout(const PhraseAlignmentSnapshot::Snapshot& snapshot) const;
 
-    /// The phrase under `pos` and the deck it belongs to, or null.
-    PhrasePointer phraseAt(const QPointF& pos, QString* pGroup) const;
+    /// What is under a point of the strip.
+    struct Hit {
+        /// The deck of the row; empty outside of the rows.
+        QString group;
+        TrackPointer pTrack;
+        /// Null between phrases.
+        PhrasePointer pPhrase;
+        /// Frames of the track a pixel stands for, at the tempo of the deck.
+        double framesPerPixel{0.0};
+    };
+    Hit hitTest(const QPointF& pos) const;
 
     /// Takes the height from the settings.
     void applyHeight();
@@ -92,8 +119,56 @@ class WPhraseTimeline : public WWidget {
     void resizeTo(int globalY);
     void endResize();
 
+    // Dragging a row: the deck follows the pointer. It is moved the way the
+    // scrolling waveforms do it, with the controls for scratching by mouse.
+    void beginScrub(int globalX);
+    void scrubTo(int globalX);
+    void endScrub();
+    /// Tells the engine where the pointer has dragged the deck to.
+    void passOnScrubValue();
+    /// After a drag: hands the deck back once it has arrived where the
+    /// pointer let go. Called with every refresh.
+    void settleScrub();
+    /// Stops moving the deck of the last drag for good.
+    void releaseScrub();
+
+    void handleLeftClick(const Hit& hit, Qt::KeyboardModifiers modifiers);
+    void handleRightClick(const Hit& hit, Qt::KeyboardModifiers modifiers);
+
     UserSettingsPointer m_pConfig;
     QTimer m_refreshTimer;
+
+    // A left press that may become a click or a drag.
+    bool m_bPressed{false};
+    Hit m_pressed;
+    int m_pressGlobalX{0};
+    bool m_bScrubbing{false};
+    /// The deck that is being dragged, or was until a moment ago and is still
+    /// being brought to the place the pointer let go at.
+    QString m_scrubGroup;
+    double m_scrubSamplesPerPixel{0.0};
+    /// The value of the scratch position control at the start of the drag.
+    double m_scrubStartValue{0.0};
+    double m_scrubValue{0.0};
+    // The first movement of a drag is held back for a moment, see
+    // passOnScrubValue().
+    QElapsedTimer m_scrubLatchTimer;
+    qint64 m_scrubLatchMs{0};
+    // Settling after the drag, see settleScrub().
+    int m_scrubSettleTicks{0};
+    int m_scrubStillTicks{0};
+    mixxx::audio::FramePos m_scrubLastPosition;
+
+    // Programming a step: the phrase picked as trigger while the target has
+    // not been picked yet.
+    QString m_pendingGroup;
+    TrackWeakPointer m_pPendingTrack;
+    PhrasePointer m_pPendingTrigger;
+
+    // Where the pointer is, for the glow under it while Shift is held.
+    bool m_bHovered{false};
+    QPointF m_hoverPos;
+    bool m_bShiftHeld{false};
     // Dragging the top edge: the height and the pointer position (global y)
     // at the press.
     bool m_bResizing{false};

@@ -313,10 +313,12 @@ Match closestStartToEnd(const Deck& own, const Deck& other);
 /// Where `own` has to be for the start and the end of `match` to coincide.
 audio::FramePos alignedPosition(const Deck& own, const Deck& other, const Match& match);
 
-/// Adds to `pPhrasesOfA` and `pPhrasesOfB` every phrase that takes part in a
-/// coincidence between the two decks: the end of a phrase on one deck falls,
-/// within `toleranceSeconds`, on the start of a phrase on the other. Both
-/// phrases of such a pair are added. Used to highlight them.
+/// Adds to `pPhrasesOfA` and `pPhrasesOfB` every phrase that has a successor
+/// on the other deck: its end falls, within `toleranceSeconds`, on the start
+/// of a phrase there. Only the phrase that ends is added, not the one that
+/// starts - that one is added only if it has a successor of its own. Used to
+/// highlight them: a highlighted phrase says "when I end, a phrase starts on
+/// another deck".
 void collectCoinciding(const Deck& a,
         const Deck& b,
         double toleranceSeconds,

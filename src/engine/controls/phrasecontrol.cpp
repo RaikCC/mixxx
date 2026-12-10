@@ -1,13 +1,17 @@
 #include "engine/controls/phrasecontrol.h"
 
 #include <QRegularExpression>
+#include <algorithm>
 #include <cmath>
+#include <limits>
 
 #include "control/controlobject.h"
 #include "control/controlproxy.h"
+#include "engine/cachingreader/cachingreader.h"
 #include "engine/channels/enginechannel.h"
 #include "engine/enginebuffer.h"
 #include "engine/enginemixer.h"
+#include "engine/phraseprogram.h"
 #include "moc_phrasecontrol.cpp"
 #include "track/phrase.h"
 #include "track/track.h"
@@ -31,10 +35,33 @@ constexpr double kMovedSpeedTolerance = 0.001;
 /// The movement counts as over once the speed has been normal for this long.
 constexpr qint64 kSettleDelayMs = 80;
 
-/// Only the decks take part, not samplers or the preview deck.
-bool isPrimaryDeckGroup(const QString& group) {
-    static const QRegularExpression re(QStringLiteral("^\\[Channel\\d+\\]$"));
-    return re.match(group).hasMatch();
+/// After a jump the deck counts as "put there" rather than "played up to
+/// there" for points this close behind the place it landed, in seconds of
+/// the track. Covers the run-up a programmed jump lands with and the shift a
+/// quantized jump may get, half a beat at most.
+constexpr double kQuietZoneSeconds = 0.5;
+
+/// A seek that moves the deck less than this, in seconds of the track, is
+/// not a jump but a correction: lining up the beats when sync is switched on
+/// or a deck is started with quantize. The deck goes on playing what it was
+/// playing.
+constexpr double kNudgeSeconds = 0.3;
+
+/// How much around the target of a programmed jump is kept in the read cache:
+/// 0.19 s in front of it and 0.37 s behind at 44.1 kHz. After the jump the
+/// position the deck plays at is kept in the cache anyway.
+constexpr SINT kProgramHintFramesBefore = 8192;
+constexpr SINT kProgramHintFramesAfter = 16384;
+
+/// The number of the deck from 0, or -1: only the decks take part, not
+/// samplers or the preview deck.
+int primaryDeckIndex(const QString& group) {
+    static const QRegularExpression re(QStringLiteral("^\\[Channel(\\d+)\\]$"));
+    const QRegularExpressionMatch match = re.match(group);
+    if (!match.hasMatch()) {
+        return -1;
+    }
+    return match.captured(1).toInt() - 1;
 }
 } // namespace
 
@@ -55,16 +82,175 @@ PhraseControl::PhraseControl(const QString& group, UserSettingsPointer pConfig)
             this,
             &PhraseControl::slotGoto);
     m_pPlay = std::make_unique<ControlProxy>(group, "play", this);
+    m_pLoopEnabled = std::make_unique<ControlProxy>(
+            group, "loop_enabled", this, ControlFlag::NoAssertIfMissing);
+    m_pSlipEnabled = std::make_unique<ControlProxy>(
+            group, "slip_enabled", this, ControlFlag::NoAssertIfMissing);
+    m_pScratch2Enable = std::make_unique<ControlProxy>(
+            group, "scratch2_enable", this, ControlFlag::NoAssertIfMissing);
+    m_pScratchPositionEnable = std::make_unique<ControlProxy>(
+            group, "scratch_position_enable", this, ControlFlag::NoAssertIfMissing);
+    m_pReverse = std::make_unique<ControlProxy>(
+            group, "reverse", this, ControlFlag::NoAssertIfMissing);
+    m_quietFrom = std::numeric_limits<double>::quiet_NaN();
 
     m_snapWindowSeconds = PhraseSettings::snapWindowMs(pConfig) / 1000.0;
     m_snapClock.start();
-    if (isPrimaryDeckGroup(group)) {
+    const int deck = primaryDeckIndex(group);
+    if (deck >= 0) {
         connect(&m_snapTimer, &QTimer::timeout, this, &PhraseControl::slotSnapTimer);
         m_snapTimer.start(kSnapModeLookupIntervalMs);
+        if (deck < PhraseProgram::kMaxDecks) {
+            m_programDeck = deck;
+            PhraseProgram::instance().registerDeck(deck, this);
+        }
     }
 }
 
-PhraseControl::~PhraseControl() = default;
+PhraseControl::~PhraseControl() {
+    if (m_programDeck >= 0) {
+        PhraseProgram::instance().unregisterDeck(m_programDeck, this);
+    }
+}
+
+void PhraseControl::process(const double rate,
+        mixxx::audio::FramePos currentPosition,
+        const std::size_t bufferSize) {
+    Q_UNUSED(currentPosition);
+    Q_UNUSED(bufferSize);
+    m_lastRate = rate;
+    m_bSlipWasEnabled = m_pSlipEnabled->valid() && m_pSlipEnabled->toBool();
+}
+
+void PhraseControl::notifySeek(mixxx::audio::FramePos position) {
+    // Called while the buffer is being processed; frameInfo() still tells
+    // where the deck was at the end of the buffer before.
+    const FrameInfo info = frameInfo();
+    const bool slipEnabled = m_pSlipEnabled->valid() && m_pSlipEnabled->toBool();
+    if (m_bSlipWasEnabled && !slipEnabled) {
+        // Slip mode was switched off: the deck returns to where it would be
+        // had it kept playing, e.g. after a loop roll. For what follows it
+        // has played up to there.
+        return;
+    }
+    if (position.isValid() && info.currentPosition.isValid() && info.sampleRate.isValid() &&
+            std::abs(position - info.currentPosition) <
+                    kNudgeSeconds * info.sampleRate.value()) {
+        return;
+    }
+    ++m_seekSerial;
+    m_quietFrom = position.isValid()
+            ? position.value()
+            : std::numeric_limits<double>::quiet_NaN();
+}
+
+void PhraseControl::trackLoaded(TrackPointer pNewTrack) {
+    Q_UNUSED(pNewTrack);
+    if (m_programDeck >= 0) {
+        PhraseProgram::instance().notifyTrackChanged(m_programDeck);
+    }
+}
+
+PhraseControl::ProgramTransport PhraseControl::programTransport(double engineSampleRate) {
+    ProgramTransport transport;
+    EngineBuffer* pBuffer = getEngineBuffer();
+    const FrameInfo info = frameInfo();
+    if (!pBuffer || !pBuffer->isTrackLoaded() || !info.currentPosition.isValid() ||
+            !info.sampleRate.isValid() || engineSampleRate <= 0.0) {
+        return transport;
+    }
+    transport.valid = true;
+    transport.position = info.currentPosition.value();
+    transport.framesPerSecond = m_lastRate * engineSampleRate;
+    transport.idleFramesPerSecond = info.sampleRate.value() * pBuffer->getRateRatio();
+    transport.playing = m_pPlay->toBool();
+    const auto isOn = [](const std::unique_ptr<ControlProxy>& pControl) {
+        return pControl->valid() && pControl->toBool();
+    };
+    transport.scratching = pBuffer->getScratching() ||
+            isOn(m_pScratch2Enable) || isOn(m_pScratchPositionEnable);
+    transport.reverse = m_lastRate < 0.0 || isOn(m_pReverse);
+    transport.loopEnabled = isOn(m_pLoopEnabled);
+    transport.seekSerial = m_seekSerial;
+    transport.quietLength = kQuietZoneSeconds * info.sampleRate.value();
+    // The place of the last jump only matters while the deck is near it.
+    if (!(m_quietFrom <= transport.position &&
+                transport.position < m_quietFrom + transport.quietLength)) {
+        m_quietFrom = std::numeric_limits<double>::quiet_NaN();
+    }
+    transport.quietFrom = m_quietFrom;
+    return transport;
+}
+
+void PhraseControl::programJump(double position) {
+    EngineBuffer* pBuffer = getEngineBuffer();
+    if (!pBuffer || !std::isfinite(position)) {
+        return;
+    }
+    pBuffer->seekExactAndPlay(mixxx::audio::FramePos(position));
+}
+
+void PhraseControl::programStartMuted(double position, double audibleFrom) {
+    EngineBuffer* pBuffer = getEngineBuffer();
+    if (!pBuffer || !std::isfinite(position) || !std::isfinite(audibleFrom)) {
+        return;
+    }
+    pBuffer->seekExactAndPlayMutedUntil(mixxx::audio::FramePos(position),
+            mixxx::audio::FramePos(audibleFrom));
+}
+
+void PhraseControl::programArmJump(double trigger, double target) {
+    EngineBuffer* pBuffer = getEngineBuffer();
+    if (!pBuffer || !std::isfinite(trigger) || !std::isfinite(target)) {
+        return;
+    }
+    pBuffer->setProgramJump(mixxx::audio::FramePos(trigger),
+            mixxx::audio::FramePos(target));
+}
+
+void PhraseControl::programDisarmJump() {
+    if (EngineBuffer* pBuffer = getEngineBuffer()) {
+        pBuffer->clearProgramJump();
+    }
+}
+
+bool PhraseControl::programTakeJumpTaken() {
+    EngineBuffer* pBuffer = getEngineBuffer();
+    return pBuffer && pBuffer->takeProgramJumpTaken();
+}
+
+void PhraseControl::programSetQuietZone(double position) {
+    m_quietFrom = position;
+}
+
+void PhraseControl::programSetTargets(const double* pPositions, int count) {
+    m_programTargetCount = std::clamp(count, 0, kMaxProgramTargets);
+    for (int i = 0; i < m_programTargetCount; ++i) {
+        m_programTargets[i] = pPositions[i];
+    }
+}
+
+void PhraseControl::hintReader(gsl::not_null<HintVector*> pHintList) {
+    for (int i = 0; i < m_programTargetCount; ++i) {
+        const double target = m_programTargets[i];
+        if (!std::isfinite(target)) {
+            continue;
+        }
+        // From a little in front of the target - a jump fades in what lies
+        // there, and a deck that is started is put there - to well behind it.
+        Hint hint;
+        hint.type = Hint::Type::HotCue;
+        hint.frame = static_cast<SINT>(std::floor(target)) - kProgramHintFramesBefore;
+        hint.frameCount = kProgramHintFramesBefore + kProgramHintFramesAfter;
+        if (hint.frame < 0) {
+            hint.frameCount += hint.frame;
+            hint.frame = 0;
+        }
+        if (hint.frameCount > 0) {
+            pHintList->append(hint);
+        }
+    }
+}
 
 PhrasePointer PhraseControl::phraseAtEnginePosition(double enginePosition) {
     // Any finite value is a position: a phrase may start in front of the
@@ -150,10 +336,12 @@ void PhraseControl::slotPreAlign(double enginePosition) {
     // of a playing deck is shifted afterwards to put its beats in phase with
     // the other deck, by up to half a beat. At different tempos that would
     // undo the alignment; at equal tempos, with the phrases on the beats, the
-    // exact position has the beats in phase anyway.
-    seekExact(position);
+    // exact position has the beats in phase anyway. The same goes for
+    // starting the deck: pressing play with quantize on shifts it likewise.
     if (pOtherBuffer->getSpeed() != 0.0 && !m_pPlay->toBool()) {
-        m_pPlay->set(1.0);
+        pOwnBuffer->seekExactAndPlay(position);
+    } else {
+        seekExact(position);
     }
 }
 

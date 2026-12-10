@@ -1,9 +1,12 @@
 #include "widget/wphrasetimeline.h"
 
 #include <QApplication>
+#include <QDateTime>
 #include <QDomNode>
+#include <QGuiApplication>
 #include <QMouseEvent>
 #include <QPainter>
+#include <QPolygonF>
 #include <algorithm>
 #include <cmath>
 
@@ -11,7 +14,9 @@
 #include "moc_wphrasetimeline.cpp"
 #include "skin/legacy/skincontext.h"
 #include "track/phrase.h"
+#include "track/track.h"
 #include "waveform/phrasealignmentsnapshot.h"
+#include "waveform/phraseprogramsteps.h"
 #include "waveform/phrasesettings.h"
 #include "waveform/phrasestyle.h"
 #include "widget/wskincolor.h"
@@ -35,6 +40,76 @@ constexpr qreal kPlayedAlpha = 0.25;
 /// It lies in the gap above the first row, so it takes nothing from the rows.
 constexpr qreal kResizeEdgeHeight = 4.0;
 
+/// How far the pointer has to move sideways with the button down before a
+/// press counts as dragging the row instead of clicking a block.
+constexpr int kDragThresholdPx = 4;
+
+/// After the button is let go the deck is still steered until it has arrived
+/// where the pointer let go: the control that moves it follows the pointer
+/// with a delay, the longer the audio buffer the more. Handing the deck back
+/// at once would leave it short of that place, or - while it is still fast -
+/// throw it like a record and carry it far past. The deck counts as arrived
+/// once it moves less than this many seconds of its track per refresh, twice
+/// in a row; after kMaxSettleTicks refreshes it is handed back in any case.
+constexpr double kSettledSecondsPerTick = 0.01;
+constexpr int kMaxSettleTicks = 75; // 3 s
+
+/// The engine takes the scratch position it finds when it first sees the
+/// drag as the place the drag started at. That is up to one audio buffer
+/// after the drag was switched on; whatever the pointer has moved until then
+/// must not have been passed on yet, or that stretch is lost and the deck
+/// stops short. So the first movement is held back for this many audio
+/// buffers, within the limits below.
+constexpr double kLatchBuffers = 2.5;
+constexpr qint64 kMinLatchMs = 30;
+constexpr qint64 kMaxLatchMs = 250;
+
+/// How long the pennant of a half-made step is on and off.
+constexpr qint64 kBlinkHalfPeriodMs = 200;
+
+const QString kScratchPositionEnable = QStringLiteral("scratch_position_enable");
+const QString kScratchPosition = QStringLiteral("scratch_position");
+
+/// The outline of a pennant: a flag with a point on the right.
+QPolygonF pennantShape(qreal left, qreal top, qreal width, qreal height) {
+    const qreal tip = height * 0.4;
+    QPolygonF shape;
+    shape << QPointF(left, top)
+          << QPointF(left + width - tip, top)
+          << QPointF(left + width, top + height / 2.0)
+          << QPointF(left + width - tip, top + height)
+          << QPointF(left, top + height);
+    return shape;
+}
+
+qreal pennantWidth(const QFontMetricsF& metrics, const QString& text, qreal height) {
+    return metrics.horizontalAdvance(text) + 5.0 + height * 0.4;
+}
+
+void drawPennant(QPainter* pPainter,
+        qreal left,
+        qreal top,
+        qreal width,
+        qreal height,
+        const QString& text,
+        const QColor& fill,
+        const QColor& ink) {
+    pPainter->save();
+    pPainter->setRenderHint(QPainter::Antialiasing, true);
+    // A thin line in the colour of the number, so the pennant stands out on
+    // a block of any colour.
+    QColor outline = ink;
+    outline.setAlphaF(0.7);
+    pPainter->setPen(QPen(outline, 1.0));
+    pPainter->setBrush(fill);
+    pPainter->drawPolygon(pennantShape(left, top, width, height));
+    pPainter->setPen(ink);
+    pPainter->drawText(QRectF(left + 2.5, top, width - 2.5 - height * 0.4, height),
+            Qt::AlignCenter,
+            text);
+    pPainter->restore();
+}
+
 } // namespace
 
 WPhraseTimeline::WPhraseTimeline(QWidget* pParent, UserSettingsPointer pConfig)
@@ -45,7 +120,7 @@ WPhraseTimeline::WPhraseTimeline(QWidget* pParent, UserSettingsPointer pConfig)
           m_textColor(0xc0, 0xc0, 0xc0) {
     setAttribute(Qt::WA_OpaquePaintEvent);
     setFocusPolicy(Qt::NoFocus);
-    // For the resize cursor on the top edge.
+    // For the resize cursor on the top edge and the glow under the pointer.
     setMouseTracking(true);
     connect(&m_refreshTimer, &QTimer::timeout, this, &WPhraseTimeline::slotRefresh);
 }
@@ -74,6 +149,15 @@ void WPhraseTimeline::applyHeight() {
 void WPhraseTimeline::slotRefresh() {
     // A changed setting is picked up here, outside of painting.
     applyHeight();
+    // The widget takes no keyboard focus, so it asks for the state of Shift.
+    m_bShiftHeld = QGuiApplication::queryKeyboardModifiers().testFlag(Qt::ShiftModifier);
+    if (!m_bShiftHeld && m_pPendingTrigger) {
+        // Shift was let go before the target was picked: no step.
+        m_pPendingTrigger.reset();
+        m_pPendingTrack.reset();
+        m_pendingGroup.clear();
+    }
+    settleScrub();
     update();
 }
 
@@ -85,6 +169,10 @@ void WPhraseTimeline::showEvent(QShowEvent* pEvent) {
 
 void WPhraseTimeline::hideEvent(QHideEvent* pEvent) {
     m_refreshTimer.stop();
+    endScrub();
+    releaseScrub();
+    m_bPressed = false;
+    m_bHovered = false;
     WWidget::hideEvent(pEvent);
 }
 
@@ -116,11 +204,12 @@ WPhraseTimeline::Layout WPhraseTimeline::computeLayout(
     return layout;
 }
 
-PhrasePointer WPhraseTimeline::phraseAt(const QPointF& pos, QString* pGroup) const {
+WPhraseTimeline::Hit WPhraseTimeline::hitTest(const QPointF& pos) const {
+    Hit hit;
     const PhraseAlignmentSnapshot::Snapshot& snapshot = PhraseAlignmentSnapshot::get();
     const Layout layout = computeLayout(snapshot);
     if (!layout.valid || pos.x() < layout.plotLeft || pos.x() > layout.plotRight) {
-        return {};
+        return hit;
     }
     for (int row = 0; row < layout.rowCount; ++row) {
         // The gap above and below a row belongs to it half each, so the rows
@@ -130,20 +219,22 @@ PhrasePointer WPhraseTimeline::phraseAt(const QPointF& pos, QString* pGroup) con
             continue;
         }
         const auto& deckState = snapshot.decks.at(row);
+        hit.group = deckState.group;
+        hit.pTrack = deckState.pTrack;
+        hit.framesPerPixel = deckState.deck.framesPerSecond / layout.secondWidth;
         for (const auto& pPhrase : deckState.deck.phrases) {
             const qreal left = layout.xOfSecond(
                     deckState.deck.secondsUntil(pPhrase->getStartPosition()));
             const qreal right = layout.xOfSecond(
                     deckState.deck.secondsUntil(pPhrase->getEndPosition()));
             if (pos.x() >= left && pos.x() < std::max(right, left + 1.0)) {
-                if (pGroup) {
-                    *pGroup = deckState.group;
-                }
-                return pPhrase;
+                hit.pPhrase = pPhrase;
+                break;
             }
         }
+        return hit;
     }
-    return {};
+    return hit;
 }
 
 bool WPhraseTimeline::isOnResizeEdge(const QPointF& pos) const {
@@ -152,6 +243,8 @@ bool WPhraseTimeline::isOnResizeEdge(const QPointF& pos) const {
 
 WPhraseTimeline::~WPhraseTimeline() {
     endResize();
+    endScrub();
+    releaseScrub();
 }
 
 void WPhraseTimeline::beginResize(int globalY) {
@@ -192,9 +285,105 @@ void WPhraseTimeline::endResize() {
     unsetCursor();
 }
 
+void WPhraseTimeline::beginScrub(int globalX) {
+    m_bPressed = false;
+    // The deck of the drag before may still be on its way to the place the
+    // pointer let go at.
+    if (!m_scrubGroup.isEmpty() && m_scrubGroup != m_pressed.group) {
+        releaseScrub();
+    }
+    if (m_scrubGroup.isEmpty()) {
+        m_scrubGroup = m_pressed.group;
+        m_scrubValue = 0.0;
+        // The position first: enabling takes it as the point to start from.
+        ControlObject::set(ConfigKey(m_scrubGroup, kScratchPosition), m_scrubValue);
+        ControlObject::set(ConfigKey(m_scrubGroup, kScratchPositionEnable), 1.0);
+        const double bufferMs = ControlObject::get(
+                ConfigKey(QStringLiteral("[App]"), QStringLiteral("output_latency_ms")));
+        m_scrubLatchMs = std::clamp(
+                static_cast<qint64>(kLatchBuffers * bufferMs), kMinLatchMs, kMaxLatchMs);
+        m_scrubLatchTimer.start();
+    }
+    // Engine sample positions: two for every frame.
+    m_scrubSamplesPerPixel = m_pressed.framesPerPixel * 2.0;
+    m_scrubStartValue = m_scrubValue;
+    m_pressGlobalX = globalX;
+    m_bScrubbing = true;
+    // As for resizing: the pointer may leave the strip for the waveforms,
+    // whose windows keep the mouse events that arrive over them.
+    qApp->installEventFilter(this);
+}
+
+void WPhraseTimeline::scrubTo(int globalX) {
+    // Dragging to the right pulls the blocks to the right: the deck moves
+    // back in its track.
+    m_scrubValue = m_scrubStartValue -
+            (globalX - m_pressGlobalX) * m_scrubSamplesPerPixel;
+    passOnScrubValue();
+}
+
+void WPhraseTimeline::passOnScrubValue() {
+    if (m_scrubGroup.isEmpty() || m_scrubLatchTimer.elapsed() < m_scrubLatchMs) {
+        // Not yet, see kLatchBuffers. The refresh passes it on later even if
+        // the pointer does not move again.
+        return;
+    }
+    ControlObject::set(ConfigKey(m_scrubGroup, kScratchPosition), m_scrubValue);
+}
+
+void WPhraseTimeline::endScrub() {
+    if (!m_bScrubbing) {
+        return;
+    }
+    m_bScrubbing = false;
+    qApp->removeEventFilter(this);
+    // From here on settleScrub() watches the deck arrive.
+    m_scrubSettleTicks = 0;
+    m_scrubStillTicks = 0;
+    m_scrubLastPosition = mixxx::audio::kInvalidFramePos;
+}
+
+void WPhraseTimeline::settleScrub() {
+    passOnScrubValue();
+    if (m_bScrubbing || m_scrubGroup.isEmpty() ||
+            m_scrubLatchTimer.elapsed() < m_scrubLatchMs) {
+        return;
+    }
+    mixxx::audio::FramePos position;
+    double framesPerSecond = 0.0;
+    for (const auto& deckState : PhraseAlignmentSnapshot::get().decks) {
+        if (deckState.group == m_scrubGroup) {
+            position = deckState.deck.position;
+            framesPerSecond = deckState.deck.framesPerSecond;
+            break;
+        }
+    }
+    if (!position.isValid() || ++m_scrubSettleTicks > kMaxSettleTicks) {
+        // The track is gone, or the deck does not come to rest.
+        releaseScrub();
+        return;
+    }
+    const bool still = m_scrubLastPosition.isValid() &&
+            std::abs(position - m_scrubLastPosition) <
+                    kSettledSecondsPerTick * framesPerSecond;
+    m_scrubLastPosition = position;
+    m_scrubStillTicks = still ? m_scrubStillTicks + 1 : 0;
+    if (m_scrubStillTicks >= 2) {
+        releaseScrub();
+    }
+}
+
+void WPhraseTimeline::releaseScrub() {
+    if (m_scrubGroup.isEmpty()) {
+        return;
+    }
+    ControlObject::set(ConfigKey(m_scrubGroup, kScratchPositionEnable), 0.0);
+    m_scrubGroup.clear();
+}
+
 bool WPhraseTimeline::eventFilter(QObject* pObject, QEvent* pEvent) {
     Q_UNUSED(pObject);
-    if (!m_bResizing) {
+    if (!m_bResizing && !m_bScrubbing) {
         return false;
     }
     switch (pEvent->type()) {
@@ -203,20 +392,27 @@ bool WPhraseTimeline::eventFilter(QObject* pObject, QEvent* pEvent) {
         if (!(pMouseEvent->buttons() & Qt::LeftButton)) {
             // The button is up although no release was seen: the drag is over.
             endResize();
+            endScrub();
             return false;
         }
 #if QT_VERSION >= QT_VERSION_CHECK(6, 0, 0)
-        resizeTo(pMouseEvent->globalPosition().toPoint().y());
+        const QPoint globalPos = pMouseEvent->globalPosition().toPoint();
 #else
-        resizeTo(pMouseEvent->globalPos().y());
+        const QPoint globalPos = pMouseEvent->globalPos();
 #endif
-        // Nothing else reacts to the pointer while the edge is dragged.
+        if (m_bResizing) {
+            resizeTo(globalPos.y());
+        } else {
+            scrubTo(globalPos.x());
+        }
+        // Nothing else reacts to the pointer during the drag.
         return true;
     }
     case QEvent::MouseButtonRelease: {
         const auto* pMouseEvent = static_cast<QMouseEvent*>(pEvent);
         if (pMouseEvent->button() == Qt::LeftButton) {
             endResize();
+            endScrub();
             return true;
         }
         return false;
@@ -224,50 +420,127 @@ bool WPhraseTimeline::eventFilter(QObject* pObject, QEvent* pEvent) {
     case QEvent::WindowDeactivate:
     case QEvent::ApplicationDeactivate:
         endResize();
+        endScrub();
         return false;
     default:
         return false;
     }
 }
 
+void WPhraseTimeline::handleLeftClick(const Hit& hit, Qt::KeyboardModifiers modifiers) {
+    if (!hit.pPhrase) {
+        return;
+    }
+    if (modifiers.testFlag(Qt::ShiftModifier)) {
+        // Programming a step: first the phrase whose end triggers it, then
+        // the phrase whose start is jumped to.
+        if (!m_pPendingTrigger) {
+            m_pendingGroup = hit.group;
+            m_pPendingTrack = hit.pTrack;
+            m_pPendingTrigger = hit.pPhrase;
+            // Without this the next refresh could see Shift as not held yet
+            // and drop the pick again.
+            m_bShiftHeld = true;
+        } else {
+            PhraseProgramSteps::instance().add(m_pendingGroup,
+                    m_pPendingTrack.lock(),
+                    m_pPendingTrigger,
+                    hit.group,
+                    hit.pTrack,
+                    hit.pPhrase);
+            m_pPendingTrigger.reset();
+            m_pPendingTrack.reset();
+            m_pendingGroup.clear();
+        }
+        return;
+    }
+    const double start = hit.pPhrase->getStartPosition().toEngineSamplePos();
+    if (modifiers.testFlag(Qt::ControlModifier)) {
+        // Pre-align: the deck moves so that this phrase starts together with
+        // the next phrase change on the other deck (see PhraseControl).
+        ControlObject::set(ConfigKey(hit.group, QStringLiteral("phrase_prealign")), start);
+        return;
+    }
+    // The deck jumps to the start of the phrase like to a hotcue.
+    ControlObject::set(ConfigKey(hit.group, QStringLiteral("phrase_goto")), start);
+}
+
+void WPhraseTimeline::handleRightClick(const Hit& hit, Qt::KeyboardModifiers modifiers) {
+    if (modifiers.testFlag(Qt::ShiftModifier)) {
+        PhraseProgramSteps::instance().clear();
+        m_pPendingTrigger.reset();
+        m_pPendingTrack.reset();
+        m_pendingGroup.clear();
+        return;
+    }
+    if (hit.pPhrase) {
+        PhraseProgramSteps::instance().removeOneAt(hit.pPhrase.get());
+    }
+}
+
 void WPhraseTimeline::mousePressEvent(QMouseEvent* pEvent) {
+#if QT_VERSION >= QT_VERSION_CHECK(6, 0, 0)
+    const QPointF pos = pEvent->position();
+    const QPoint globalPos = pEvent->globalPosition().toPoint();
+#else
+    const QPointF pos = pEvent->localPos();
+    const QPoint globalPos = pEvent->globalPos();
+#endif
+    if (pEvent->button() == Qt::RightButton) {
+        handleRightClick(hitTest(pos), pEvent->modifiers());
+        update();
+        return;
+    }
     if (pEvent->button() != Qt::LeftButton) {
         WWidget::mousePressEvent(pEvent);
         return;
     }
-#if QT_VERSION >= QT_VERSION_CHECK(6, 0, 0)
-    const QPointF pos = pEvent->position();
-    const int globalY = pEvent->globalPosition().toPoint().y();
-#else
-    const QPointF pos = pEvent->localPos();
-    const int globalY = pEvent->globalPos().y();
-#endif
     if (isOnResizeEdge(pos)) {
         // Dragging the top edge changes the height of the strip.
-        beginResize(globalY);
+        beginResize(globalPos.y());
         return;
     }
-    QString group;
-    const PhrasePointer pPhrase = phraseAt(pos, &group);
-    if (!pPhrase) {
+    const Hit hit = hitTest(pos);
+    if (hit.group.isEmpty()) {
         return;
     }
-    // The deck jumps to the start of the phrase like to a hotcue.
-    ControlObject::set(ConfigKey(group, QStringLiteral("phrase_goto")),
-            pPhrase->getStartPosition().toEngineSamplePos());
-    update();
+    if (pEvent->modifiers() & (Qt::ShiftModifier | Qt::ControlModifier)) {
+        handleLeftClick(hit, pEvent->modifiers());
+        update();
+        return;
+    }
+    // A click or the start of a drag: decided when the pointer moves or the
+    // button is let go.
+    m_bPressed = true;
+    m_pressed = hit;
+    m_pressGlobalX = globalPos.x();
 }
 
 void WPhraseTimeline::mouseMoveEvent(QMouseEvent* pEvent) {
-    if (m_bResizing) {
+    if (m_bResizing || m_bScrubbing) {
         // Handled by eventFilter().
         return;
     }
 #if QT_VERSION >= QT_VERSION_CHECK(6, 0, 0)
     const QPointF pos = pEvent->position();
+    const QPoint globalPos = pEvent->globalPosition().toPoint();
 #else
     const QPointF pos = pEvent->localPos();
+    const QPoint globalPos = pEvent->globalPos();
 #endif
+    m_bHovered = true;
+    m_hoverPos = pos;
+    if (m_bPressed) {
+        if (!(pEvent->buttons() & Qt::LeftButton)) {
+            m_bPressed = false;
+        } else if (std::abs(globalPos.x() - m_pressGlobalX) >= kDragThresholdPx) {
+            // Starts where the button went down, so the block stays under
+            // the pointer.
+            beginScrub(m_pressGlobalX);
+            scrubTo(globalPos.x());
+            return;
+        }
+    }
     // The up-down double arrow marks the edge that can be dragged.
     if (isOnResizeEdge(pos)) {
         setCursor(Qt::SizeVerCursor);
@@ -278,14 +551,28 @@ void WPhraseTimeline::mouseMoveEvent(QMouseEvent* pEvent) {
 }
 
 void WPhraseTimeline::mouseReleaseEvent(QMouseEvent* pEvent) {
-    if (m_bResizing && pEvent->button() == Qt::LeftButton) {
+    if (pEvent->button() != Qt::LeftButton) {
+        WWidget::mouseReleaseEvent(pEvent);
+        return;
+    }
+    if (m_bResizing) {
         endResize();
         return;
     }
-    WWidget::mouseReleaseEvent(pEvent);
+    if (m_bScrubbing) {
+        endScrub();
+        return;
+    }
+    if (m_bPressed) {
+        // Let go without having dragged: a click.
+        m_bPressed = false;
+        handleLeftClick(m_pressed, Qt::NoModifier);
+        update();
+    }
 }
 
 void WPhraseTimeline::leaveEvent(QEvent* pEvent) {
+    m_bHovered = false;
     if (!m_bResizing) {
         unsetCursor();
     }
@@ -312,6 +599,28 @@ void WPhraseTimeline::paintEvent(QPaintEvent* pEvent) {
     const bool labelsFit = rowHeight >= 9.0;
 
     const float pulse = PhraseAlignmentSnapshot::pulse();
+
+    // The programme steps: their pennants, and the two phrases of the step
+    // that fires next, which pulse - unless nothing can fire at the moment.
+    PhraseProgramSteps& program = PhraseProgramSteps::instance();
+    const QList<PhraseProgramSteps::Step>& steps = program.steps();
+    const Phrase* pNextTrigger = nullptr;
+    const Phrase* pNextTarget = nullptr;
+    if (!steps.isEmpty() && program.isFirstArmed()) {
+        pNextTrigger = steps.first().pTrigger.get();
+        pNextTarget = steps.first().pTarget.get();
+    }
+    // The block under the pointer glows while Shift is held: programming.
+    const Phrase* pHovered = (m_bShiftHeld && m_bHovered)
+            ? hitTest(m_hoverPos).pPhrase.get()
+            : nullptr;
+    const bool blinkOn =
+            (QDateTime::currentMSecsSinceEpoch() / kBlinkHalfPeriodMs) % 2 == 0;
+
+    const qreal pennantHeight = std::max<qreal>(5.0, rowHeight - 2.0);
+    QFont pennantFont = font;
+    pennantFont.setPixelSize(std::clamp(static_cast<int>(pennantHeight - 1.0), 6, 11));
+    const QFontMetricsF pennantMetrics(pennantFont);
 
     painter.setRenderHint(QPainter::Antialiasing, false);
     for (int row = 0; row < layout.rowCount; ++row) {
@@ -353,8 +662,20 @@ void WPhraseTimeline::paintEvent(QPaintEvent* pEvent) {
             const bool played = end <= deckState.deck.position;
             const bool coinciding = snapshot.isCoinciding(pPhrase.get());
 
+            const bool firesNext =
+                    pPhrase.get() == pNextTrigger || pPhrase.get() == pNextTarget;
+
             QColor fill = color;
-            fill.setAlphaF(played ? kPlayedAlpha : kUpcomingAlpha);
+            if (firesNext) {
+                // The fill itself lights up and dims, also on a phrase that
+                // has been played already: it may be jumped back to.
+                // It stays the colour of its type, so the label on it can
+                // be read at any moment.
+                fill = color.lighter(100 + static_cast<int>(35 * pulse));
+                fill.setAlphaF(0.35 + 0.65 * pulse);
+            } else {
+                fill.setAlphaF(played ? kPlayedAlpha : kUpcomingAlpha);
+            }
             painter.fillRect(block, fill);
 
             if (coinciding) {
@@ -380,13 +701,60 @@ void WPhraseTimeline::paintEvent(QPaintEvent* pEvent) {
                 painter.drawRect(block.adjusted(0.5, 0.5, -0.5, -0.5));
             }
 
+            if (pPhrase.get() == pHovered) {
+                // A steady glow, not a pulsing one like that of a coincidence.
+                const QColor glowColor = color.lighter(170);
+                painter.setBrush(Qt::NoBrush);
+                for (int ring = 3; ring >= 1; --ring) {
+                    QColor ringColor = glowColor;
+                    ringColor.setAlphaF(0.75 / ring);
+                    painter.setPen(QPen(ringColor, 1.0));
+                    painter.drawRect(block.adjusted(
+                            -ring + 0.5, -ring + 0.5, ring - 0.5, ring - 0.5));
+                }
+                painter.setPen(QPen(QColor(Qt::white), 1.0));
+                painter.drawRect(block.adjusted(0.5, 0.5, -0.5, -0.5));
+            }
+
+            // The pennants of the programme steps. Those of the steps that
+            // jump to this phrase sit at its left end, those of the steps its
+            // end triggers at its right end; several of a kind side by side.
+            struct Pennant {
+                qreal left;
+                qreal width;
+                QString text;
+                bool trigger;
+            };
+            QList<Pennant> pennants;
+            qreal targetsRight = block.left() + 1.0;
+            for (const int number : program.targetNumbers(pPhrase.get())) {
+                const QString text = QString::number(number);
+                const qreal width = pennantWidth(pennantMetrics, text, pennantHeight);
+                pennants.append({targetsRight, width, text, false});
+                targetsRight += width + 1.0;
+            }
+            qreal triggersLeft = block.right() - 1.0;
+            QList<int> triggerNumbers = program.triggerNumbers(pPhrase.get());
+            if (pPhrase == m_pPendingTrigger && blinkOn) {
+                // Half-made: the number it will get, blinking.
+                triggerNumbers.append(static_cast<int>(steps.size()) + 1);
+            }
+            for (const int number : std::as_const(triggerNumbers)) {
+                const QString text = QString::number(number);
+                const qreal width = pennantWidth(pennantMetrics, text, pennantHeight);
+                triggersLeft -= width;
+                pennants.append({triggersLeft, width, text, true});
+                triggersLeft -= 1.0;
+            }
+
             if (labelsFit) {
                 // The full name with the beat count if the block is wide
                 // enough, else the abbreviation. The label sticks to the left
-                // edge of the strip while its block reaches beyond it.
+                // edge of the strip while its block reaches beyond it, and
+                // keeps clear of the pennants.
                 const int beats = PhraseStyle::beatCount(deckState.pBeats, *pPhrase);
-                const qreal textLeft = std::max(block.left(), layout.plotLeft) + 2.0;
-                const qreal available = block.right() - textLeft - 2.0;
+                const qreal textLeft = std::max(targetsRight - 1.0, layout.plotLeft) + 2.0;
+                const qreal available = triggersLeft + 1.0 - textLeft - 2.0;
                 QString text;
                 for (const QString& candidate : {PhraseStyle::label(type, beats),
                              PhraseStyle::shortLabel(type, beats),
@@ -402,6 +770,24 @@ void WPhraseTimeline::paintEvent(QPaintEvent* pEvent) {
                             Qt::AlignLeft | Qt::AlignVCenter,
                             text);
                 }
+            }
+
+            if (!pennants.isEmpty()) {
+                painter.setFont(pennantFont);
+                const qreal pennantTop = y + (rowHeight - pennantHeight) / 2.0;
+                for (const Pennant& pennant : std::as_const(pennants)) {
+                    // Black with a white number where the step is triggered,
+                    // white with a black number where it lands.
+                    drawPennant(&painter,
+                            pennant.left,
+                            pennantTop,
+                            pennant.width,
+                            pennantHeight,
+                            pennant.text,
+                            pennant.trigger ? QColor(Qt::black) : QColor(Qt::white),
+                            pennant.trigger ? QColor(Qt::white) : QColor(Qt::black));
+                }
+                painter.setFont(font);
             }
         }
 

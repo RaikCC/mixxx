@@ -223,6 +223,32 @@ TEST_F(PhraseControlTest, PreAlign_IsExactWithQuantizeOnAndBothDecksPlaying) {
     EXPECT_NEAR(seconds2, seconds1, 0.001);
 }
 
+// Pressing play with quantize on shifts a deck to the beat phase of the other
+// one as well. A deck that pre-align starts must not be shifted either.
+TEST_F(PhraseControlTest, PreAlign_IsExactWithQuantizeOnWhenItStartsTheDeck) {
+    ControlObject::set(ConfigKey(m_sGroup1, "quantize"), 1.0);
+    ControlObject::set(ConfigKey(m_sGroup2, "quantize"), 1.0);
+    m_pTrack2->setPhrases({makePhrase(m_beat2, 0, 32)});
+    m_pTrack1->setPhrases({makePhrase(m_beat1, 64, 96)});
+    // Off the beat on purpose, so a phase correction would be visible.
+    seek(m_pChannel2, FramePos(4.3 * m_beat2));
+    seek(m_pChannel1, FramePos(10.1 * m_beat1));
+    ControlObject::set(ConfigKey(m_sGroup2, "play"), 1.0);
+    ProcessBuffer();
+    ProcessBuffer();
+    ASSERT_DOUBLE_EQ(0.0, ControlObject::get(ConfigKey(m_sGroup1, "play")));
+
+    preAlignDeck1(FramePos(64 * m_beat1));
+    ProcessBuffer();
+
+    ASSERT_DOUBLE_EQ(1.0, ControlObject::get(ConfigKey(m_sGroup1, "play")));
+    const double sampleRate = m_pTrack1->getSampleRate().value();
+    const double seconds1 = (64 * m_beat1 - position(m_pChannel1).value()) / sampleRate;
+    const double seconds2 = (32 * m_beat2 - position(m_pChannel2).value()) / sampleRate;
+    EXPECT_GT(seconds2, 0.0);
+    EXPECT_NEAR(seconds2, seconds1, 0.001);
+}
+
 TEST_F(PhraseControlTest, Snap_DeckThatJustPlaysNeverSnaps) {
     setUpSnapDecks();
     // Inside the window, but nobody moves the deck.
