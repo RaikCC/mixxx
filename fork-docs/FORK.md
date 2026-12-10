@@ -374,8 +374,9 @@ Phrase hat ihren eigenen Anfang und ihre eigene Länge, es gibt kein Raster.
   innerhalb einer Phrase; das Deck springt dann so, dass diese Phrase in dem
   Moment beginnt, in dem auf dem anderen Deck die Phrase wechselt (Ende der
   laufenden oder Anfang der nächsten). In der Oberfläche: **Strg + Klick auf
-  eine Phrase**, in der scrollenden Waveform und in der Mini-Waveform, mit
-  oder ohne Editiermodus.
+  einen Block im Phrasen-Streifen**. Bis 2026-12-10 ging das auch in der
+  scrollenden Waveform und in der Mini-Waveform; Raik wollte es nur noch im
+  Streifen haben, die beiden Stellen sind entfernt.
   - Gemessen wird **in Zeit**, nicht in Beats: Das andere Deck braucht bei
     seinem aktuellen Tempo eine bestimmte Zahl Sekunden bis zum Wechsel, und
     dieses Deck steht danach so viele Sekunden vor seiner Phrase, bei seinem
@@ -405,6 +406,16 @@ Phrase hat ihren eigenen Anfang und ihre eigene Länge, es gibt kein Raster.
     die Ausrichtung kaputt (im Test 0,2 s daneben). Bei gleichem Tempo und
     Phrasen auf dem Grid liegen die Beats an der exakten Stelle ohnehin in
     Phase.
+  - **Auch der Start darf nicht über den Play-Knopf laufen** (gefunden
+    2026-12-10). `EngineBuffer::slotControlPlayRequest()` hängt bei Quantize
+    an jeden Start einen Phasen-Seek (`requestSyncPhase()`), und der macht aus
+    dem exakten Seek wieder einen verschobenen: Startete Pre-Align ein
+    stehendes Deck, lag es bei Quantize um bis zu einen halben Beat daneben
+    (gemessen 0,2 s) — genau Raiks Hauptfall. Der vorhandene Test hatte nur
+    zwei laufende Decks. Abhilfe ist `EngineBuffer::seekExactAndPlay()`: der
+    exakte Seek plus ein Start an `requestSyncPhase()` vorbei. Pre-Align und
+    die Programmschritte benutzen es; Test
+    `PreAlign_IsExactWithQuantizeOnWhenItStartsTheDeck`.
   - Liegt die Phrase näher am Track-Anfang als der Abstand, landet das Deck
     vor dem Track-Anfang und läuft von dort hinein. Hat das andere Deck keinen
     Wechsel mehr vor sich (keine Phrasen, oder hinter der letzten), passiert
@@ -443,9 +454,15 @@ Phrase hat ihren eigenen Anfang und ihre eigene Länge, es gibt kein Raster.
     gegenseitig nachregeln; mit Phrasen auf dem Grid verlangen beide dasselbe.
 - **Hervorhebung zusammenfallender Phrasen:** Fällt das Ende einer Phrase auf
   den Anfang einer Phrase eines anderen Decks (Toleranz 15 ms,
-  `PhraseStyle::kCoincideToleranceSeconds`), pulsieren beide mit glühendem
-  Rand in ihrer Farbe — in der scrollenden Waveform (`WaveformRenderPhrases`,
-  Verlaufsflächen nach innen) und im Phrasen-Streifen. Hier zählen alle Paare
+  `PhraseStyle::kCoincideToleranceSeconds`), pulsiert **die Phrase, die
+  endet,** mit glühendem Rand in ihrer Farbe — in der scrollenden Waveform
+  (`WaveformRenderPhrases`, Verlaufsflächen nach innen) und im
+  Phrasen-Streifen. Die Phrase, deren Anfang getroffen wird, leuchtet dafür
+  **nicht**; sie leuchtet nur, wenn sie selbst wieder einen Nachfolger auf
+  einem anderen Deck hat. Leuchten heißt also „wenn ich ende, beginnt auf
+  einem anderen Deck eine Phrase", nicht „ich bin der Nachfolger" (Raiks
+  Präzisierung vom 2026-12-10; vorher leuchteten beide,
+  `PhraseAlignment::collectCoinciding()`). Hier zählen alle Paare
   über den ganzen Track, auch bereits gespielte. Die Menge kommt für alle
   Anzeigen aus `PhraseAlignmentSnapshot` (`src/waveform/`), damit sie dasselbe
   hervorheben und im Takt pulsieren. Die Decks werden dort mit der Position
@@ -469,6 +486,38 @@ Phrase hat ihren eigenen Anfang und ihre eigene Länge, es gibt kein Raster.
     Mitte und eine „beatabhängig feste Breite". Das habe ich als Pixel pro
     Beat gebaut — gemeint war eine feste Skala in echter Abspielzeit
     („nach Beats ergibt ja keinen Sinn", 2026-12-10).
+  - **Die Maus im Streifen** (alles in `WPhraseTimeline`):
+    Klick = Sprung an den Phrasenanfang; Ziehen = Deck bewegen; Strg + Klick =
+    Pre-Align; Shift + Klick = Programmschritt anlegen; Rechtsklick = einen
+    Schritt löschen, Shift + Rechtsklick = alle. Einzelheiten folgen.
+  - **Ziehen bewegt das Deck** (2026-12-10): Mit gedrückter Taste seitwärts
+    gezogen folgt das Deck der Zeile dem Zeiger — die Blöcke bleiben unter der
+    Maus. Ob ein Druck Klick oder Zug wird, entscheidet sich erst bei 4 px
+    Bewegung oder beim Loslassen; deshalb springt der Klick jetzt beim
+    **Loslassen**, nicht mehr beim Drücken. Bewegt wird wie in den scrollenden
+    Waveforms über `scratch_position_enable`/`scratch_position`, also mit dem
+    billigen linearen Scaler und ohne Seeks (jeder Seek setzt bei Keylock den
+    Stretcher zurück — im Mausbewegungstakt wäre das eine Last für den
+    Callback, den sich das Deck mit dem laufenden teilt). Zwei Dinge sind
+    anders als in der Waveform, weil der Streifen Minuten zeigt (125 ms pro
+    Pixel bei 8 px/s) und Fehler dort 20-mal größer ausfallen:
+    - **Die erste Bewegung wird zurückgehalten** (`passOnScrubValue()`, 2,5
+      Audiopuffer, 30–250 ms). Die Engine nimmt den Wert von
+      `scratch_position`, den sie beim ersten Callback nach dem Einschalten
+      vorfindet, als Startpunkt. Hier wird erst nach 4 px eingeschaltet, die
+      Maus ist also schon in Bewegung, und was sie bis zu diesem Callback
+      zurücklegt, ginge verloren: gemessen 0,6 s zu kurz bei langsamem Zug,
+      3,75 s bei einem schnellen Ruck. Die Waveform hat das Problem nicht,
+      sie schaltet beim Drücken ein, wenn die Maus noch steht.
+    - **Nach dem Loslassen wird weiter gesteuert, bis das Deck angekommen
+      ist** (`settleScrub()`). Der Regler folgt dem Zeiger mit Verzögerung
+      (bei 46 ms Puffer rund 150 ms). Sofort abschalten ließe das Deck kurz
+      vor dem Ziel stehen oder — oberhalb von 2,5-facher Geschwindigkeit —
+      wie eine angeschobene Platte weit darüber hinaus laufen. Abgegeben
+      wird, wenn es sich zwei Refreshs lang kaum noch bewegt, spätestens nach
+      3 s. Ein spielendes Deck spielt danach weiter.
+    Wandert der Zeiger dabei auf die Waveforms, greift derselbe
+    Anwendungs-Event-Filter wie beim Höhe-Ziehen (siehe unten).
   - **Ein Linksklick auf einen Block** lässt das Deck an den Anfang dieser
     Phrase springen, über das Control `phrase_goto`
     (`PhraseControl::slotGoto`). Das ist bewusst derselbe Seek wie bei einem
@@ -493,6 +542,152 @@ Phrase hat ihren eigenen Anfang und ihre eigene Länge, es gibt kein Raster.
     Test-Instanz: Die läuft über X11 (`QT_QPA_PLATFORM=xcb`), wo der
     Tastendruck die Events ohnehin beim Hauptfenster hält; Raiks Mixxx läuft
     nativ unter Wayland.
+- **Programmschritte (2026-12-10):** vorprogrammierte Sprünge zwischen
+  Phrasen, auch von Deck zu Deck. Ein Schritt hat einen **Auslöser** (das
+  Ende einer Phrase) und ein **Ziel** (den Anfang einer Phrase, auf demselben
+  oder einem anderen Deck, auch derselben Phrase — das spielt sie einmal
+  mehr). Überspielt das Auslöser-Deck das Ende, springt das Ziel-Deck an den
+  Anfang und startet, falls es steht. Gegenstück bei djay ist „Pre-Trigger";
+  dort wählt man nur das Ziel, der Auslöser ist immer das Ende der laufenden
+  Section desselben Decks. Raiks Entwurf ist allgemeiner, deshalb die eigene
+  Darstellung mit zwei Marken.
+  - **Bedienung, nur im Phrasen-Streifen:** Shift + Klick auf die
+    Auslöser-Phrase, dann Shift + Klick auf die Ziel-Phrase. Solange Shift
+    gehalten wird, leuchtet der Block unter dem Zeiger (ruhig, nicht
+    pulsierend). Nach dem ersten Klick blinkt der künftige Wimpel; wird Shift
+    vor dem zweiten Klick losgelassen, ist der halbe Schritt verworfen.
+    Programmieren ändert weder Position noch Spielzustand eines Decks.
+  - **Reihenfolge:** Die Schritte bilden eine Schlange, nummeriert ab 1 in der
+    Reihenfolge des Anlegens. **Nur Schritt 1 ist scharf**; spätere lösen
+    nicht aus, auch wenn ihr Ende überspielt wird. Ein ausgelöster Schritt
+    verschwindet, die übrigen rücken auf. Höchstens 16 Schritte, nie
+    gespeichert.
+  - **Darstellung:** schwarzer Wimpel mit weißer Nummer am rechten Ende der
+    Auslöser-Phrase (zeigt aus dem Block hinaus), weißer Wimpel mit schwarzer
+    Nummer am linken Ende der Ziel-Phrase (zeigt hinein); gleiche Nummer,
+    gleicher Schritt. Die beiden Phrasen des Schritts, der als nächster
+    feuert, **pulsieren in ihrer Füllfarbe** — der glühende Rand bleibt der
+    Hervorhebung zusammenfallender Phrasen vorbehalten. Kann gerade nichts
+    feuern (Loop auf dem Auslöser-Deck), pulsiert nichts. Wimpel und
+    Pulsieren gibt es nur im Streifen, nicht in den Waveforms (Raiks
+    Entscheidung).
+  - **Löschen:** Rechtsklick auf einen Block löscht **einen** Schritt: zuerst
+    den, den sein Ende auslösen würde (bei mehreren den mit der kleinsten
+    Nummer), komplett mit dem Ziel beim Partner; gibt es keinen solchen, den
+    ersten, der zu diesem Block springt. Sonst passiert nichts. In Bewegung
+    ist genaues Klicken schwer, deshalb diese feste Reihenfolge statt
+    Treffen einzelner Wimpel. Shift + Rechtsklick irgendwo im Streifen löscht
+    alle.
+  - **Was als „überspielt" zählt** (`PhraseProgram::process()`):
+    - Nur Vorwärts-Abspielen, auch mit gebogenem Tempo (Jogwheel-Rand).
+      Scratchen, Ziehen mit der Maus, Rückwärtslauf und Sprünge über das Ende
+      hinweg lösen nicht aus — und löschen nichts (bei djay löscht ein
+      Sprung alles Anstehende).
+    - **Solange auf dem Auslöser-Deck ein Loop aktiv ist, feuert nichts**, egal
+      wo der Loop liegt, auch wenn er über die Phrasengrenze reicht.
+    - **Ein Deck, das ein Sprung kurz vor das Ende gesetzt hat, hat die
+      Phrase nicht gespielt.** Das ist Raiks Sonderfall: Ein Sprung auf den
+      Anfang einer Phrase landet (mit dem Vorlauf unten oder der
+      Quantize-Verschiebung) einen Moment davor, also in der Vorgänger-Phrase,
+      und überspielt deren Ende — ein Schritt, den dieses Ende auslöst, darf
+      davon nicht feuern. (Mit dem Vorlauf ist der stumme Start eines
+      stehenden Decks gemeint; der nahtlose Sprung landet genau.) Umgesetzt
+      als „Ruhezone": Nach einem Sprung feuert
+      kein Ende, das weniger als 0,5 s hinter der Landestelle liegt
+      (`kQuietZoneSeconds`), bis das Deck weiter ist.
+      **Kein Sprung in diesem Sinn** sind Seeks unter 0,3 s
+      (`kNudgeSeconds`: die Phasenkorrektur beim Einschalten von Sync oder
+      beim Start mit Quantize) und die Rückkehr aus dem Slip-Modus (Loop-Roll
+      kurz vor dem Drop losgelassen): Danach hat das Deck bis dorthin
+      „gespielt" und das Ende feuert. Folge der Ruhezone: Ein Hotcue, der
+      weniger als eine halbe Sekunde vor einem Phrasenende liegt, löst dieses
+      Ende nach dem Sprung nicht aus.
+    - **Ein Überspielen feuert genau einen Schritt.** Haben Schritt 1 und 2
+      denselben Auslöser, braucht Schritt 2 ein zweites Überspielen (so gibt
+      zweimal „X → X" zwei Wiederholungen).
+  - **Wie gesprungen wird** — drei Wege, je nachdem, was das Ziel-Deck tut.
+    In allen dreien ist der Ziel-Anfang in dem Moment zu hören, in dem das
+    Auslöser-Deck sein Ende erreicht, bei beliebigen Tempi; Sync und Quantize
+    werden weder benutzt noch verändert.
+    - **Ziel-Deck spielt** (dazu gehört das Auslöser-Deck selbst, also
+      „Groove → Groove"): Das Deck bekommt einen **einmaligen Sprung nach Art
+      eines Loops** (`LoopingControl::setProgramJump()`, ausgeführt vom
+      `ReadAheadManager` wie ein Loop-Umbruch). Es spielt bis zum letzten
+      Sample, was es spielt, und liest dann am Ziel weiter; der Time-Stretcher
+      läuft durch, nichts wird zurückgesetzt. Auf dem Auslöser-Deck ist die
+      Sprungstelle das Phrasenende, auf einem anderen Deck die Stelle, an der
+      dieses Deck dann sein wird (ab 2 s vorher mit jedem Puffer neu
+      berechnet, bis der Sprung genommen ist). Ein aktiver Loop hat Vorrang;
+      `nextTrigger()` bietet den Sprung dann nicht an.
+    - **Ziel-Deck steht:** Es wird ein bis zwei Puffer früher gestartet, ein
+      Stück vor dem Ziel, und bleibt **bis zum Ziel stumm**
+      (`EngineBuffer::seekExactAndPlayMutedUntil()`, 3 ms Blende direkt davor
+      gegen Knackser). Die Einblendung, die Mixxx jedem startenden Deck
+      mitgibt (`EnginePregain`), und das Anlaufen des Stretchers fallen in die
+      Stille; der Ziel-Anfang kommt mit vollem Pegel.
+    - **Rest:** Spielt das Ziel-Deck in einem Loop, gibt es einen gewöhnlichen
+      exakten Seek im letzten Puffer. Dasselbe, wenn ein Ende erst im
+      Nachhinein bemerkt wird; das Ziel-Deck landet dann entsprechend hinter
+      dem Anfang.
+  - **Die Ziele müssen im Lese-Cache liegen** (`PhraseControl::hintReader()`,
+    gesetzt über `programSetTargets()`, die nächsten vier Ziele je Deck, von
+    0,19 s davor bis 0,37 s dahinter). Mixxx liest Audio in einem eigenen
+    Thread und spielt Stille, solange eine Stelle noch nicht gelesen ist. Für
+    Hotcues und Loop-Anfänge meldet Mixxx die Stellen deshalb dauernd an —
+    für beliebige Sprungziele nicht. **Das war Raiks „hörbare Pause" am
+    2026-12-10** („ob Hotcues und Loops den Buffer warm machen" — genau das).
+    Gegenprobe: ohne die Anmeldung scheitern alle drei Audio-Tests. Dieselbe
+    kurze Lücke hat jeder Sprung an eine nicht angemeldete Stelle, also auch
+    Pre-Align und der Klick auf einen Block im Streifen; dort ist sie nicht
+    behoben.
+  - **Vorgeschichte, damit es nicht wieder passiert:** Die erste Fassung
+    (2026-12-10) sprang immer per Seek, ein bis zwei Puffer **vor** dem Ende
+    und entsprechend weit **vor** das Ziel, damit die Seek-Blende vorbei ist,
+    wenn das Ziel kommt. Unit-Tests und die Zeitanzeige in der Test-Instanz
+    stimmten auf den Frame — aber zu hören war bei „Groove → Groove" in den
+    letzten 50–90 ms nicht mehr das Ende des Grooves, sondern das Material
+    vor seinem Anfang, dazu die Cache-Lücke und bei Keylock ein
+    zurückgesetzter Stretcher. Raik: „hörbarer Lag, beim Loop nicht".
+    Positionen prüfen reicht für so etwas nicht; seitdem prüfen Tests das
+    **Audio** (siehe unten).
+  - **Vorlauf beim Entscheiden:** Der nahtlose Sprung wird genommen, wenn das
+    Audio *gelesen* wird, also um den Vorlauf des Stretchers früher, als er
+    zu hören ist; der stumme Start fällt ein bis zwei Puffer vorher. Greift
+    man in dieser Zeit noch ein (Stopp, Scratch, Tempo), ist der Schritt
+    trotzdem schon gefeuert.
+  - **Aufbau:** Engine-Seite `PhraseProgram` (`src/engine/phraseprogram.h`,
+    ein Objekt für alle Decks, aufgerufen von `EngineMixer::process()` **vor**
+    den Decks und nur dort — die Decks laufen danach womöglich parallel).
+    Sie kennt nur Positionen. Die Schritte gehören dem Engine-Thread; die GUI
+    schickt Befehle durch eine lockfreie Queue (`FIFO`) und erfährt durch eine
+    zweite, was gefeuert hat oder verworfen wurde. Was ein Deck dafür liefert
+    (Position, Geschwindigkeit, Loop, Ruhezone), steht in
+    `PhraseControl::programTransport()`. GUI-Seite `PhraseProgramSteps`
+    (`src/waveform/`): hält die Phrasen hinter den Schritten, folgt
+    verschobenen Phrasen, verwirft Schritte, deren Phrase gelöscht wurde oder
+    deren Track das Deck verlassen hat (die Engine verwirft bei Track-Wechsel
+    zusätzlich selbst). Sie hält Tracks nur schwach und gehört dem
+    Application-Objekt, damit beim Beenden nichts an Tracks hängen bleibt.
+  - **Tests:** `src/test/phraseprogram_test.cpp` (Engine, 27 Fälle),
+    `src/test/phraseprogramsteps_test.cpp` (GUI-Seite, 10 Fälle). Die
+    Engine-Tests laufen auf der **echten Engine mit echter Datei**
+    (`BaseSignalPathTest`), nicht auf der gemockten: Die gemockte liest kein
+    Audio, kennt also weder Loop-Umbruch noch nahtlosen Sprung noch Cache.
+    Die Testspur ist ein Sägezahn (Periode 4999 Frames), der beim Start
+    erzeugt wird; jedes Sample der Ausgabe lässt sich damit gegen die Stelle
+    der Spur prüfen, von der es stammen muss. Die drei `Audio_…`-Tests weisen
+    so nach: bis kurz vor dem Ende das alte Material, **ab genau dem Sample
+    des Endes das Ziel mit vollem Pegel**, dazwischen keine Stille, und beim
+    stehenden Deck vorher nichts. Mit Keylock (Rubberband R3) gibt der
+    Stretcher die Samples nicht wieder; die beiden `AudioWithKeylock_…`-Tests
+    messen deshalb, wo die Flanke des Sägezahns in der Ausgabe liegt: vor und
+    nach dem Sprung auf 40 Frames (unter 1 ms) an der Sollstelle. Der
+    Lese-Thread braucht echte Zeit; die Tests geben sie ihm mit `settle()`
+    und `record()` (kurze Pausen).
+  - **Unter Wayland nicht von mir prüfbar:** Das Leuchten unter dem Zeiger und
+    das Verwerfen des halben Schritts fragen den Zustand von Shift ab
+    (`QGuiApplication::queryKeyboardModifiers()`, der Streifen nimmt keinen
+    Tastaturfokus). In der X11-Test-Instanz funktioniert das.
 - **Einstellungsseite „Phrases"** (`DlgPrefPhrases`, programmatisch wie die
   ETA-Notes-Seite, eigenes Icon in `res/mixxx.qrc`): Höhe des Streifens,
   Breite pro Sekunde, Fangfenster des Snaps. Die Werte stehen in der Gruppe
@@ -559,6 +754,8 @@ Phrase hat ihren eigenen Anfang und ihre eigene Länge, es gibt kein Raster.
 - **Dateien:** neu `src/track/phrase.{h,cpp}`,
   `src/library/dao/phrasesdao.{h,cpp}`, `src/waveform/phrasestyle.h`,
   `src/engine/controls/phrasecontrol.{h,cpp}`, `src/test/phrasecontrol_test.cpp`,
+  `src/engine/phraseprogram.{h,cpp}`, `src/waveform/phraseprogramsteps.{h,cpp}`,
+  `src/test/phraseprogram_test.cpp`, `src/test/phraseprogramsteps_test.cpp`,
   `src/waveform/phrasealignmentsnapshot.{h,cpp}`, `src/widget/wphrasetimeline.{h,cpp}`,
   `src/waveform/phrasesettings.h`, `src/preferences/dialog/dlgprefphrases.{h,cpp}`,
   `res/images/preferences/{dark,light}/ic_preferences_phrases.svg`,
@@ -569,6 +766,7 @@ Phrase hat ihren eigenen Anfang und ihre eigene Länge, es gibt kein Raster.
   `src/library/trackcollection.{h,cpp}`,
   `src/library/scanner/libraryscanner.{h,cpp}`, `src/skin/skincontrols.{h,cpp}`,
   `src/engine/controls/loopingcontrol.{h,cpp}`, `src/engine/enginebuffer.{h,cpp}`,
+  `src/engine/enginemixer.cpp`, `src/engine/readaheadmanager.cpp`,
   `src/skin/legacy/legacyskinparser.{h,cpp}`, `res/skins/LateNight/skin.xml`,
   `src/preferences/dialog/dlgpreferences.cpp`, `res/mixxx.qrc`,
   `src/test/looping_control_test.cpp`,
@@ -681,6 +879,18 @@ ninja -j6 mixxx-test && ./mixxx-test    # -j6: volle Parallelität → OOM
   WAV-Datei im Fixture-Aufbau, der Test misst danach 0 statt 4 Stems. Isoliert
   (`ctest -R 'StemControlTest.*ALAC_24bit'`) besteht er zuverlässig. Vor dem
   Verdächtigen eigener Änderungen also erst isoliert nachfahren.
+- **Ebenfalls flaky, und zwar durch den Fork:**
+  `EngineSyncTest.ImplicitLeaderToInternalClock` fällt lokal in grob einem
+  Drittel der Läufe durch (gemessen 2026-12-10 auf dem G9, auch einzeln und
+  ohne Last: 6 von 16 im Stand `ce8d1b64a6`). Erwartet wird Deck 2 mit 125 BPM
+  als Leader, heraus kommt 100. Ursache ist die parallele Deck-Verarbeitung
+  (Abschnitt 3, „Patch B"): Der Test startet zwei Decks im selben Callback und
+  schaltet erst danach Sync ein; in diesem einen Callback gibt es noch kein
+  Sync-Deck, die beiden Decks werden also parallel verarbeitet und melden
+  sich in zufälliger Reihenfolge bei `EngineSync` als spielend. Mit seriell
+  erzwungener Verarbeitung: 0 von 16. Im Betrieb heißt das: Starten zwei
+  Decks im selben Audiopuffer, ist nicht festgelegt, welches bei einem
+  späteren Sync als „zuerst gespielt" gilt. Nicht behoben.
 - **Komplettlauf nur über `ctest`, nicht als ein `./mixxx-test`-Prozess**
   (gemessen 2026-09-18, Debug-Build). Als Einzelprozess bricht der Lauf bei
   `SoundSourceProxyTest.openEmptyFile` ab: Ein `DEBUG_ASSERT` in
@@ -767,6 +977,11 @@ braucht nichts davon und wurde am 2026-09-18 erprobt:
 
 Das ersetzt Raiks eigene Sichtprüfung nicht (siehe `CLAUDE.md`), fängt aber grobe
 Fehler ab, bevor er sie zu sehen bekommt.
+
+Fertige Hilfsskripte dafür liegen seit 2026-12-10 außerhalb des Repos in
+`~/mixxx-drag-crash/gui-test/` (`start.sh`, `ready.sh`, `xt.py`, `shot.sh`,
+`stop.sh`, dazu ein README). Die Daten (Settings-Kopie, Screenshots) gehören
+in ein Wegwerf-Verzeichnis, das man als `SMOKE` übergibt.
 
 **Grenze dieses Tests:** Die Test-Instanz läuft über Xwayland
 (`QT_QPA_PLATFORM=xcb`, weil XTest nur X-Clients erreicht), Raiks Mixxx nativ
