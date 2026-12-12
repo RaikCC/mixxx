@@ -47,6 +47,10 @@ constexpr double kQuietZoneSeconds = 0.5;
 /// playing.
 constexpr double kNudgeSeconds = 0.3;
 
+/// Steps of phrase_next/phrase_previous that follow each other within this
+/// time count from the phrase the last one went to.
+constexpr qint64 kStepChainMs = 1500;
+
 /// How much around the target of a programmed jump is kept in the read cache:
 /// 0.19 s in front of it and 0.37 s behind at 44.1 kHz. After the jump the
 /// position the deck plays at is kept in the cache anyway.
@@ -81,6 +85,29 @@ PhraseControl::PhraseControl(const QString& group, UserSettingsPointer pConfig)
             &ControlObject::valueChanged,
             this,
             &PhraseControl::slotGoto);
+    m_pCOAlignDeck = std::make_unique<ControlObject>(
+            ConfigKey(group, "phrase_align_deck"));
+    m_pCOAlignEnd = std::make_unique<ControlObject>(
+            ConfigKey(group, "phrase_align_end"));
+    m_pCOAlign = std::make_unique<ControlObject>(
+            ConfigKey(group, "phrase_align"), false, false, false, -1.0);
+    connect(m_pCOAlign.get(),
+            &ControlObject::valueChanged,
+            this,
+            &PhraseControl::slotAlign);
+    // bIgnoreNops = false: a controller sets these to 1 with every step.
+    m_pCONext = std::make_unique<ControlObject>(
+            ConfigKey(group, "phrase_next"), false);
+    connect(m_pCONext.get(),
+            &ControlObject::valueChanged,
+            this,
+            &PhraseControl::slotNext);
+    m_pCOPrevious = std::make_unique<ControlObject>(
+            ConfigKey(group, "phrase_previous"), false);
+    connect(m_pCOPrevious.get(),
+            &ControlObject::valueChanged,
+            this,
+            &PhraseControl::slotPrevious);
     m_pPlay = std::make_unique<ControlProxy>(group, "play", this);
     m_pLoopEnabled = std::make_unique<ControlProxy>(
             group, "loop_enabled", this, ControlFlag::NoAssertIfMissing);
@@ -146,6 +173,7 @@ void PhraseControl::notifySeek(mixxx::audio::FramePos position) {
 
 void PhraseControl::trackLoaded(TrackPointer pNewTrack) {
     Q_UNUSED(pNewTrack);
+    m_lastStepTarget = mixxx::audio::kInvalidFramePos;
     if (m_programDeck >= 0) {
         PhraseProgram::instance().notifyTrackChanged(m_programDeck);
     }
@@ -302,13 +330,52 @@ void PhraseControl::slotPreAlign(double enginePosition) {
     // The position the other deck starts its next buffer with. Our seek
     // takes effect at the start of that same buffer, so the two positions
     // refer to the same moment.
-    const mixxx::audio::FramePos otherPosition = pOtherBuffer->getExactPlayPos();
-    const mixxx::audio::FramePos otherBoundary =
-            mixxx::PhraseLayout::nextBoundary(pOtherTrack->getPhrases(), otherPosition);
+    const mixxx::audio::FramePos otherBoundary = mixxx::PhraseLayout::nextBoundary(
+            pOtherTrack->getPhrases(), pOtherBuffer->getExactPlayPos());
     if (!otherBoundary.isValid()) {
         kLogger.debug() << "The other deck has no phrase boundary ahead";
         return;
     }
+    alignTo(pOtherBuffer, otherBoundary, pPhrase->getStartPosition());
+}
+
+void PhraseControl::slotAlign(double enginePosition) {
+    if (!std::isfinite(enginePosition)) {
+        return;
+    }
+    const double otherEnd = m_pCOAlignEnd->get();
+    const int otherDeck = static_cast<int>(m_pCOAlignDeck->get());
+    EngineMixer* pEngineMixer = getEngineMixer();
+    if (!pEngineMixer || !std::isfinite(otherEnd) || otherDeck < 1) {
+        return;
+    }
+    const QString otherGroup = QStringLiteral("[Channel%1]").arg(otherDeck);
+    if (otherGroup == getGroup()) {
+        // A deck cannot be lined up against itself.
+        return;
+    }
+    EngineChannel* pChannel = pEngineMixer->getChannel(otherGroup);
+    EngineBuffer* pOtherBuffer = pChannel ? pChannel->getEngineBuffer() : nullptr;
+    if (!pOtherBuffer) {
+        return;
+    }
+    alignTo(pOtherBuffer,
+            mixxx::audio::FramePos::fromEngineSamplePos(otherEnd),
+            mixxx::audio::FramePos::fromEngineSamplePos(enginePosition));
+}
+
+void PhraseControl::alignTo(EngineBuffer* pOtherBuffer,
+        mixxx::audio::FramePos otherBoundary,
+        mixxx::audio::FramePos ownTarget) {
+    EngineBuffer* pOwnBuffer = getEngineBuffer();
+    const TrackPointer pOtherTrack = pOtherBuffer ? pOtherBuffer->getLoadedTrack() : TrackPointer();
+    if (!pOwnBuffer || !pOwnBuffer->getLoadedTrack() || !pOtherTrack) {
+        return;
+    }
+    // The position the other deck starts its next buffer with. Our seek
+    // takes effect at the start of that same buffer, so the two positions
+    // refer to the same moment.
+    const mixxx::audio::FramePos otherPosition = pOtherBuffer->getExactPlayPos();
 
     // The speed each deck plays at, or will play at once it is started: the
     // rate ratio covers the tempo fader and a tempo taken over by sync, but
@@ -323,7 +390,7 @@ void PhraseControl::slotPreAlign(double enginePosition) {
             : 0.0;
 
     const mixxx::audio::FramePos position = mixxx::phrasePreAlignPosition(
-            pPhrase->getStartPosition(),
+            ownTarget,
             ownFramesPerSecond,
             otherPosition,
             otherBoundary,
@@ -343,6 +410,57 @@ void PhraseControl::slotPreAlign(double enginePosition) {
     } else {
         seekExact(position);
     }
+}
+
+void PhraseControl::slotNext(double pressed) {
+    if (pressed > 0.0) {
+        stepPhrase(1);
+    }
+}
+
+void PhraseControl::slotPrevious(double pressed) {
+    if (pressed > 0.0) {
+        stepPhrase(-1);
+    }
+}
+
+void PhraseControl::stepPhrase(int direction) {
+    EngineBuffer* pBuffer = getEngineBuffer();
+    const TrackPointer pTrack = pBuffer ? pBuffer->getLoadedTrack() : TrackPointer();
+    const FrameInfo info = frameInfo();
+    if (!pTrack || !info.currentPosition.isValid()) {
+        return;
+    }
+    // From the phrase the step before went to, if that was a moment ago: the
+    // deck may not even have jumped there yet, and a playing deck is past it.
+    const bool chained = m_lastStepTarget.isValid() && m_lastStepTimer.isValid() &&
+            m_lastStepTimer.elapsed() < kStepChainMs;
+    const mixxx::audio::FramePos from = chained ? m_lastStepTarget : info.currentPosition;
+
+    mixxx::audio::FramePos target;
+    for (const auto& pPhrase : pTrack->getPhrases()) {
+        const mixxx::audio::FramePos start = pPhrase->getStartPosition();
+        if (direction > 0) {
+            // The closest start behind.
+            if (start > from && (!target.isValid() || start < target)) {
+                target = start;
+            }
+        } else {
+            // The closest start in front; on the first step that is the
+            // start of the phrase the deck is in, unless it stands exactly
+            // on it.
+            if (start < from && (!target.isValid() || start > target)) {
+                target = start;
+            }
+        }
+    }
+    if (!target.isValid()) {
+        return; // no phrase that way
+    }
+    m_lastStepTarget = target;
+    m_lastStepTimer.start();
+    // The same seek CueControl::hotcueGoto() does, as in slotGoto().
+    seekAbs(target);
 }
 
 void PhraseControl::slotSnapTimer() {

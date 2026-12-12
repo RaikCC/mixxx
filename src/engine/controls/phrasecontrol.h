@@ -122,6 +122,30 @@ class PhraseControl : public EngineControl {
     /// a playing deck does.
     void slotGoto(double enginePosition);
 
+    /// `phrase_align`: set to an engine sample position of this deck, usually
+    /// the start of one of its phrases. The deck seeks so that it reaches that
+    /// position at the moment the deck `phrase_align_deck` (its number, from
+    /// 1) reaches its position `phrase_align_end` (engine samples), usually
+    /// the end of one of its phrases. Both have to be set before.
+    ///
+    /// The general form of `phrase_prealign`, which always takes the next
+    /// phrase change of the deck sync would follow: here both ends of the
+    /// alignment are picked. Measured in time like there, without sync; if
+    /// the other deck is playing and this one is not, this one is started.
+    /// Nothing happens if the other deck has passed its position already.
+    void slotAlign(double enginePosition);
+
+    /// `phrase_next` and `phrase_previous`: the deck jumps to the start of
+    /// the next phrase, or back to the start of the phrase it is in (in a gap:
+    /// of the one in front of it). The same seek as `phrase_goto`.
+    ///
+    /// Steps in quick succession count from the phrase the last one went to,
+    /// not from where the deck has got to meanwhile. So on a playing deck
+    /// "previous" twice goes back one phrase further, and several steps of an
+    /// encoder add up although the first jump has not been carried out yet.
+    void slotNext(double pressed);
+    void slotPrevious(double pressed);
+
     void slotSnapTimer();
     void slotSnapModeChanged(double enabled);
 
@@ -135,8 +159,24 @@ class PhraseControl : public EngineControl {
     /// The phrase of this deck at the given engine sample position, or null.
     PhrasePointer phraseAtEnginePosition(double enginePosition);
 
+    /// Moves this deck to where it has to be to reach `ownTarget` at the
+    /// moment the deck of `pOtherBuffer` reaches `otherBoundary`.
+    void alignTo(EngineBuffer* pOtherBuffer,
+            mixxx::audio::FramePos otherBoundary,
+            mixxx::audio::FramePos ownTarget);
+
+    void stepPhrase(int direction);
+
     std::unique_ptr<ControlObject> m_pCOPreAlign;
     std::unique_ptr<ControlObject> m_pCOGoto;
+    std::unique_ptr<ControlObject> m_pCOAlign;
+    std::unique_ptr<ControlObject> m_pCOAlignDeck;
+    std::unique_ptr<ControlObject> m_pCOAlignEnd;
+    std::unique_ptr<ControlObject> m_pCONext;
+    std::unique_ptr<ControlObject> m_pCOPrevious;
+    /// Where the last step of phrase_next/phrase_previous went and when.
+    mixxx::audio::FramePos m_lastStepTarget;
+    QElapsedTimer m_lastStepTimer;
     std::unique_ptr<ControlProxy> m_pPlay;
     std::unique_ptr<ControlProxy> m_pLoopEnabled;
     std::unique_ptr<ControlProxy> m_pSlipEnabled;

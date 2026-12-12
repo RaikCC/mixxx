@@ -65,6 +65,14 @@ class ReadAheadManager {
             mixxx::audio::FrameDiff_t numConsumedFrames,
             mixxx::audio::ChannelCount channelCount);
 
+    /// How often audio was asked for that was not in the read cache, and
+    /// silence was played instead, since this object exists. For tests of
+    /// jumps: a jump to a place that was announced to the reader in time
+    /// adds nothing here.
+    int cacheMissTotal() const {
+        return m_cacheMissTotal;
+    }
+
   private:
     /// An entry in the read log indicates the virtual playposition the read
     /// began at and the virtual playposition it ended at.
@@ -129,4 +137,7 @@ class ReadAheadManager {
     CSAMPLE* m_pCrossFadeBuffer;
     int m_cacheMissCount;
     bool m_cacheMissExpected;
+    /// Never reset: every read that found nothing in the cache, see
+    /// cacheMissTotal().
+    int m_cacheMissTotal{0};
 };

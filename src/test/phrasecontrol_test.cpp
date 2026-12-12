@@ -1,3 +1,4 @@
+#include <QTest>
 #include <gtest/gtest.h>
 
 #include "control/controlobject.h"
@@ -363,4 +364,237 @@ TEST_F(PhraseControlTest, PreAlign_AcceptsAPhraseInFrontOfTheTrack) {
 
     const double sampleRate = m_pTrack1->getSampleRate().value();
     EXPECT_NEAR(-8 * m_beat1 - 2.0 * sampleRate, position(m_pChannel1).value(), 1.0);
+}
+
+// --- phrase_align: both ends of the alignment are picked ---
+
+class PhraseAlignTest : public PhraseControlTest {
+  protected:
+    /// Lines deck 1 up so that it reaches `ownStart` when deck 2 reaches
+    /// `otherEnd`.
+    void alignDeck1(FramePos ownStart, FramePos otherEnd) {
+        ControlObject::set(ConfigKey(m_sGroup1, "phrase_align_deck"), 2.0);
+        ControlObject::set(ConfigKey(m_sGroup1, "phrase_align_end"),
+                otherEnd.toEngineSamplePos());
+        ControlObject::set(ConfigKey(m_sGroup1, "phrase_align"),
+                ownStart.toEngineSamplePos());
+        ProcessBuffer();
+    }
+};
+
+TEST_F(PhraseAlignTest, ThePickedStartMeetsThePickedEnd) {
+    // Deck 2 is at beat 20. Its next phrase change is at beat 32, but the
+    // end that is picked is the one at beat 64: 44 beats = 22 s away.
+    m_pTrack2->setPhrases({makePhrase(m_beat2, 0, 32), makePhrase(m_beat2, 32, 64)});
+    seek(m_pChannel2, FramePos(20 * m_beat2));
+    m_pTrack1->setPhrases({makePhrase(m_beat1, 0, 32), makePhrase(m_beat1, 64, 96)});
+    seek(m_pChannel1, FramePos(5 * m_beat1));
+
+    alignDeck1(FramePos(64 * m_beat1), FramePos(64 * m_beat2));
+
+    // 22 s in front of its phrase at its own tempo.
+    const double sampleRate = m_pTrack1->getSampleRate().value();
+    EXPECT_NEAR(64 * m_beat1 - 22.0 * sampleRate, position(m_pChannel1).value(), 1.0);
+    // Deck 2 is not playing, so deck 1 is not started either.
+    EXPECT_DOUBLE_EQ(0.0, ControlObject::get(ConfigKey(m_sGroup1, "play")));
+    // Deck 2 was not touched.
+    EXPECT_NEAR(20 * m_beat2, position(m_pChannel2).value(), 1.0);
+}
+
+TEST_F(PhraseAlignTest, AccountsForTheSpeedOfBothDecks) {
+    m_pTrack2->setPhrases({makePhrase(m_beat2, 0, 32)});
+    m_pTrack1->setPhrases({makePhrase(m_beat1, 64, 96)});
+    ControlObject::set(ConfigKey(m_sGroup1, "rate_ratio"), 0.8);
+    ControlObject::set(ConfigKey(m_sGroup2, "rate_ratio"), 1.25);
+    ProcessBuffer();
+    seek(m_pChannel2, FramePos(12 * m_beat2));
+
+    alignDeck1(FramePos(64 * m_beat1), FramePos(32 * m_beat2));
+
+    // Deck 2 needs 20 beats / 1.25 = 8 s; deck 1 covers 0.8 s of its track
+    // in a second.
+    const double sampleRate = m_pTrack1->getSampleRate().value();
+    EXPECT_NEAR(64 * m_beat1 - 8.0 * 0.8 * sampleRate, position(m_pChannel1).value(), 1.0);
+}
+
+TEST_F(PhraseAlignTest, StartsTheDeckIfTheOtherOneIsPlayingAndThenBothArriveTogether) {
+    m_pTrack2->setPhrases({makePhrase(m_beat2, 0, 32)});
+    m_pTrack1->setPhrases({makePhrase(m_beat1, 64, 96)});
+    // Quantize on: neither the jump nor the start may be shifted to line
+    // the beats up, the tempos differ.
+    ControlObject::set(ConfigKey(m_sGroup1, "quantize"), 1.0);
+    ControlObject::set(ConfigKey(m_sGroup2, "quantize"), 1.0);
+    seek(m_pChannel2, FramePos(4 * m_beat2));
+    ControlObject::set(ConfigKey(m_sGroup2, "play"), 1.0);
+    ProcessBuffer();
+    ProcessBuffer();
+    ASSERT_DOUBLE_EQ(0.0, ControlObject::get(ConfigKey(m_sGroup1, "play")));
+
+    alignDeck1(FramePos(64 * m_beat1), FramePos(32 * m_beat2));
+
+    EXPECT_DOUBLE_EQ(1.0, ControlObject::get(ConfigKey(m_sGroup1, "play")));
+    const double sampleRate = m_pTrack1->getSampleRate().value();
+    const auto secondsLeft1 = [&]() {
+        return (64 * m_beat1 - position(m_pChannel1).value()) / sampleRate;
+    };
+    const auto secondsLeft2 = [&]() {
+        return (32 * m_beat2 - position(m_pChannel2).value()) / sampleRate;
+    };
+    for (int i = 0; i < 20; ++i) {
+        EXPECT_NEAR(secondsLeft1(), secondsLeft2(), 0.0001);
+        ProcessBuffer();
+    }
+}
+
+TEST_F(PhraseAlignTest, DoesNothingIfTheOtherDeckIsPastThePickedEnd) {
+    m_pTrack2->setPhrases({makePhrase(m_beat2, 0, 32)});
+    m_pTrack1->setPhrases({makePhrase(m_beat1, 64, 96)});
+    seek(m_pChannel2, FramePos(40 * m_beat2));
+    seek(m_pChannel1, FramePos(5 * m_beat1));
+
+    alignDeck1(FramePos(64 * m_beat1), FramePos(32 * m_beat2));
+
+    EXPECT_NEAR(5 * m_beat1, position(m_pChannel1).value(), 1.0);
+}
+
+TEST_F(PhraseAlignTest, ADeckIsNotLinedUpAgainstItself) {
+    m_pTrack1->setPhrases({makePhrase(m_beat1, 0, 32), makePhrase(m_beat1, 64, 96)});
+    seek(m_pChannel1, FramePos(5 * m_beat1));
+
+    ControlObject::set(ConfigKey(m_sGroup1, "phrase_align_deck"), 1.0);
+    ControlObject::set(ConfigKey(m_sGroup1, "phrase_align_end"),
+            FramePos(32 * m_beat1).toEngineSamplePos());
+    ControlObject::set(ConfigKey(m_sGroup1, "phrase_align"),
+            FramePos(64 * m_beat1).toEngineSamplePos());
+    ProcessBuffer();
+
+    EXPECT_NEAR(5 * m_beat1, position(m_pChannel1).value(), 1.0);
+}
+
+// --- phrase_next / phrase_previous ---
+
+class PhraseStepTest : public PhraseControlTest {
+  protected:
+    void SetUp() override {
+        PhraseControlTest::SetUp();
+        // Three phrases with a gap behind the second one.
+        m_pTrack1->setPhrases({makePhrase(m_beat1, 0, 32),
+                makePhrase(m_beat1, 32, 64),
+                makePhrase(m_beat1, 80, 112)});
+    }
+
+    void next() {
+        ControlObject::set(ConfigKey(m_sGroup1, "phrase_next"), 1.0);
+    }
+
+    void previous() {
+        ControlObject::set(ConfigKey(m_sGroup1, "phrase_previous"), 1.0);
+    }
+
+    /// Lets enough time pass for the next step not to count as following
+    /// the one before.
+    void pause() {
+        QTest::qSleep(1600);
+    }
+
+    double beatPosition() {
+        return position(m_pChannel1).value() / m_beat1;
+    }
+};
+
+TEST_F(PhraseStepTest, NextGoesToTheStartOfTheNextPhrase) {
+    seek(m_pChannel1, FramePos(5 * m_beat1));
+    next();
+    ProcessBuffer();
+    EXPECT_NEAR(32.0, beatPosition(), 0.001);
+    // The deck was not playing and still is not.
+    EXPECT_DOUBLE_EQ(0.0, ControlObject::get(ConfigKey(m_sGroup1, "play")));
+}
+
+TEST_F(PhraseStepTest, NextSkipsAGapAndStopsAtTheLastPhrase) {
+    seek(m_pChannel1, FramePos(40 * m_beat1));
+    next();
+    ProcessBuffer();
+    EXPECT_NEAR(80.0, beatPosition(), 0.001);
+    // There is no phrase behind the last one.
+    pause();
+    next();
+    ProcessBuffer();
+    EXPECT_NEAR(80.0, beatPosition(), 0.001);
+}
+
+TEST_F(PhraseStepTest, PreviousGoesToTheStartOfThePhraseTheDeckIsIn) {
+    seek(m_pChannel1, FramePos(40 * m_beat1));
+    previous();
+    ProcessBuffer();
+    EXPECT_NEAR(32.0, beatPosition(), 0.001);
+}
+
+TEST_F(PhraseStepTest, PreviousOnAStartGoesToThePhraseInFront) {
+    seek(m_pChannel1, FramePos(32 * m_beat1));
+    previous();
+    ProcessBuffer();
+    EXPECT_NEAR(0.0, beatPosition(), 0.001);
+    // Nothing in front of the first phrase.
+    pause();
+    previous();
+    ProcessBuffer();
+    EXPECT_NEAR(0.0, beatPosition(), 0.001);
+}
+
+TEST_F(PhraseStepTest, PreviousInAGapGoesToThePhraseInFrontOfIt) {
+    seek(m_pChannel1, FramePos(70 * m_beat1));
+    previous();
+    ProcessBuffer();
+    EXPECT_NEAR(32.0, beatPosition(), 0.001);
+}
+
+TEST_F(PhraseStepTest, StepsInQuickSuccessionAddUp) {
+    // As an encoder sends them: several before the engine has carried out
+    // the first jump.
+    seek(m_pChannel1, FramePos(5 * m_beat1));
+    next();
+    next();
+    ProcessBuffer();
+    EXPECT_NEAR(80.0, beatPosition(), 0.001);
+
+    previous();
+    previous();
+    ProcessBuffer();
+    EXPECT_NEAR(0.0, beatPosition(), 0.001);
+}
+
+TEST_F(PhraseStepTest, OnAPlayingDeckPreviousTwiceGoesBackOnePhraseFurther) {
+    seek(m_pChannel1, FramePos(90 * m_beat1));
+    ControlObject::set(ConfigKey(m_sGroup1, "play"), 1.0);
+    ProcessBuffer();
+    previous();
+    ProcessBuffer();
+    // The deck plays on from the start of its phrase ...
+    ProcessBuffer();
+    ProcessBuffer();
+    EXPECT_GT(beatPosition(), 80.0);
+    EXPECT_LT(beatPosition(), 81.0);
+    // ... and a second step right after it does not land on that start again.
+    previous();
+    ProcessBuffer();
+    EXPECT_GE(beatPosition(), 32.0);
+    EXPECT_LT(beatPosition(), 33.0);
+
+    // After a while "previous" means the start of the current phrase again.
+    pause();
+    previous();
+    ProcessBuffer();
+    EXPECT_GE(beatPosition(), 32.0);
+    EXPECT_LT(beatPosition(), 33.0);
+    EXPECT_DOUBLE_EQ(1.0, ControlObject::get(ConfigKey(m_sGroup1, "play")));
+}
+
+TEST_F(PhraseStepTest, WithoutPhrasesNothingHappens) {
+    m_pTrack1->setPhrases({});
+    seek(m_pChannel1, FramePos(40 * m_beat1));
+    next();
+    previous();
+    ProcessBuffer();
+    EXPECT_NEAR(40.0, beatPosition(), 0.001);
 }

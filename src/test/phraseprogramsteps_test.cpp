@@ -232,3 +232,66 @@ TEST_F(PhraseProgramStepsTest, TheFirstStepIsNotArmedWhileItsDeckLoops) {
     ASSERT_DOUBLE_EQ(1.0, ControlObject::get(ConfigKey(m_sGroup1, "loop_enabled")));
     EXPECT_FALSE(steps().isFirstArmed());
 }
+
+// Lining two phrases up (Ctrl + click on the strip) removes the steps that
+// would move one of the two decks before they have landed.
+TEST_F(PhraseProgramStepsTest, AlignRemovesTheStepsThatWouldFireOnTheWay) {
+    const PhrasePointer pW = makePhrase(40.0, 50.0);
+    m_pTrack2->setPhrases({pW, m_pX, m_pY});
+
+    // Deck 1 is at 25 s and plays on to the end of B (40 s); deck 2 is put
+    // at 45 s and plays on to the start of Y (60 s).
+    // On the way on deck 1: the end of A.
+    steps().add(m_sGroup1, m_pTrack1, m_pA, m_sGroup1, m_pTrack1, m_pB);
+    // On the way on deck 2: the end of W - also if it moves the other deck.
+    steps().add(m_sGroup2, m_pTrack2, pW, m_sGroup1, m_pTrack1, m_pA);
+    // The end of B itself, jumping on deck 1: that is what was programmed
+    // for this moment and has nothing to do with deck 2.
+    steps().add(m_sGroup1, m_pTrack1, m_pB, m_sGroup1, m_pTrack1, m_pA);
+    // The end of B itself, sending deck 2 somewhere else: deck 2 has just
+    // been lined up to play Y now.
+    steps().add(m_sGroup1, m_pTrack1, m_pB, m_sGroup2, m_pTrack2, m_pX);
+    // The end of X is the start of Y. Jumping on deck 2: Y would not play.
+    steps().add(m_sGroup2, m_pTrack2, m_pX, m_sGroup2, m_pTrack2, pW);
+    // The same end, moving deck 1: stays.
+    steps().add(m_sGroup2, m_pTrack2, m_pX, m_sGroup1, m_pTrack1, m_pA);
+    // Behind the point: stays.
+    steps().add(m_sGroup2, m_pTrack2, m_pY, m_sGroup1, m_pTrack1, m_pA);
+    ASSERT_EQ(7, steps().steps().size());
+
+    EXPECT_EQ(4,
+            steps().removeForAlign(m_sGroup1,
+                    m_pB.get(),
+                    frames(25.0),
+                    m_sGroup2,
+                    m_pY.get(),
+                    frames(45.0)));
+
+    const auto& left = steps().steps();
+    ASSERT_EQ(3, left.size());
+    EXPECT_EQ(m_pB, left.at(0).pTrigger);
+    EXPECT_EQ(m_pA, left.at(0).pTarget);
+    EXPECT_EQ(m_pX, left.at(1).pTrigger);
+    EXPECT_EQ(m_pA, left.at(1).pTarget);
+    EXPECT_EQ(m_pY, left.at(2).pTrigger);
+    // The engine has dropped the same ones.
+    ProcessBuffer();
+    EXPECT_EQ(3, PhraseProgram::instance().stepCountForTest());
+}
+
+TEST_F(PhraseProgramStepsTest, AlignLeavesStepsBehindTheDecksAndOnOtherDecksAlone) {
+    // Deck 1 is at 31 s, behind the end of A, heading for the end of B.
+    steps().add(m_sGroup1, m_pTrack1, m_pA, m_sGroup1, m_pTrack1, m_pB);
+    // Deck 2 is put at 55 s, heading for the start of Y; the end of Y lies
+    // behind that.
+    steps().add(m_sGroup2, m_pTrack2, m_pY, m_sGroup2, m_pTrack2, m_pX);
+
+    EXPECT_EQ(0,
+            steps().removeForAlign(m_sGroup1,
+                    m_pB.get(),
+                    frames(31.0),
+                    m_sGroup2,
+                    m_pY.get(),
+                    frames(55.0)));
+    EXPECT_EQ(2, steps().steps().size());
+}

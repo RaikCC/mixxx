@@ -171,6 +171,43 @@ bool PhraseProgramSteps::removeOneAt(const Phrase* pPhrase) {
     return false;
 }
 
+int PhraseProgramSteps::removeForAlign(const QString& endGroup,
+        const Phrase* pEndPhrase,
+        double endDeckPosition,
+        const QString& startGroup,
+        const Phrase* pStartPhrase,
+        double startDeckPosition) {
+    sync();
+    if (!pEndPhrase || !pStartPhrase) {
+        return 0;
+    }
+    const double endPoint = pEndPhrase->getEndPosition().value();
+    const double startPoint = pStartPhrase->getStartPosition().value();
+    int removed = 0;
+    for (int i = m_steps.size() - 1; i >= 0; --i) {
+        const Step& step = m_steps.at(i);
+        const double trigger = step.pTrigger->getEndPosition().value();
+        double from = 0.0;
+        double point = 0.0;
+        if (step.triggerGroup == endGroup) {
+            from = endDeckPosition;
+            point = endPoint;
+        } else if (step.triggerGroup == startGroup) {
+            from = startDeckPosition;
+            point = startPoint;
+        } else {
+            continue;
+        }
+        const bool onTheWay = trigger > from && trigger < point;
+        const bool atThePoint = trigger == point && step.targetGroup == startGroup;
+        if (onTheWay || atThePoint) {
+            removeAt(i, true);
+            ++removed;
+        }
+    }
+    return removed;
+}
+
 void PhraseProgramSteps::clear() {
     // Also what the engine may still have that this side no longer knows.
     PhraseProgram::instance().clear();

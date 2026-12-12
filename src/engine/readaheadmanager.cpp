@@ -98,6 +98,7 @@ SINT ReadAheadManager::getNextSamples(double dRate,
         // Set the cache miss flag to decide when to apply ramping
         // after the following read attempts.
         m_cacheMissCount++;
+        m_cacheMissTotal++;
     } else if (m_cacheMissCount > 0) {
         // Previous read was a cache miss, but now we got something back.
         // Apply ramping gain, because the last buffer has unwanted silence
@@ -193,6 +194,7 @@ SINT ReadAheadManager::getNextSamples(double dRate,
                 // Set the cache miss flag to decide when to apply ramping
                 // after the following read attempts.
                 m_cacheMissCount++;
+                m_cacheMissTotal++;
             }
 
             // do crossfade from the current buffer into the new loop beginning

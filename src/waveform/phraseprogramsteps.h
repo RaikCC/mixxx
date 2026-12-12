@@ -59,6 +59,29 @@ class PhraseProgramSteps : public QObject {
     /// its start. Returns false if the phrase is part of no step.
     bool removeOneAt(const Phrase* pPhrase);
 
+    /// Removes the steps that would get in the way when two phrases are lined
+    /// up against each other (WPhraseTimeline, Ctrl + click): the deck
+    /// `endGroup` is at `endDeckPosition` and plays on to the end of
+    /// `pEndPhrase`; the deck `startGroup` has been put at
+    /// `startDeckPosition` and plays on to the start of `pStartPhrase`, which
+    /// it reaches at the same moment. Positions in frames.
+    ///
+    /// A step that fires on the way moves one of the decks and the two would
+    /// not land as lined up. So every step is removed whose trigger lies on
+    /// one of the two decks between where it is and the point it is heading
+    /// for. A trigger exactly on that point only goes if the step jumps on
+    /// the deck that was lined up (`startGroup`): that one has to play its
+    /// phrase now. A step that at this moment sends another deck somewhere
+    /// else stays - it is what was programmed.
+    ///
+    /// Returns the number of steps removed.
+    int removeForAlign(const QString& endGroup,
+            const Phrase* pEndPhrase,
+            double endDeckPosition,
+            const QString& startGroup,
+            const Phrase* pStartPhrase,
+            double startDeckPosition);
+
     void clear();
 
     /// The numbers (from 1) of the steps triggered by the end of `pPhrase`.

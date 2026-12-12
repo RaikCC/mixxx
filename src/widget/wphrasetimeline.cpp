@@ -149,13 +149,18 @@ void WPhraseTimeline::applyHeight() {
 void WPhraseTimeline::slotRefresh() {
     // A changed setting is picked up here, outside of painting.
     applyHeight();
-    // The widget takes no keyboard focus, so it asks for the state of Shift.
-    m_bShiftHeld = QGuiApplication::queryKeyboardModifiers().testFlag(Qt::ShiftModifier);
+    // The widget takes no keyboard focus, so it asks for the state of the
+    // keys.
+    const Qt::KeyboardModifiers modifiers = QGuiApplication::queryKeyboardModifiers();
+    m_bShiftHeld = modifiers.testFlag(Qt::ShiftModifier);
+    m_bCtrlHeld = modifiers.testFlag(Qt::ControlModifier);
     if (!m_bShiftHeld && m_pPendingTrigger) {
         // Shift was let go before the target was picked: no step.
-        m_pPendingTrigger.reset();
-        m_pPendingTrack.reset();
-        m_pendingGroup.clear();
+        dropPendingTrigger();
+    }
+    if (!m_bCtrlHeld && m_pAlignEnd) {
+        // Likewise Ctrl before the second phrase was picked: nothing moves.
+        dropPendingAlign();
     }
     settleScrub();
     update();
@@ -427,11 +432,74 @@ bool WPhraseTimeline::eventFilter(QObject* pObject, QEvent* pEvent) {
     }
 }
 
+void WPhraseTimeline::dropPendingTrigger() {
+    m_pPendingTrigger.reset();
+    m_pPendingTrack.reset();
+    m_pendingGroup.clear();
+}
+
+void WPhraseTimeline::dropPendingAlign() {
+    m_pAlignEnd.reset();
+    m_pAlignTrack.reset();
+    m_alignGroup.clear();
+}
+
+void WPhraseTimeline::alignToPending(const Hit& hit) {
+    const PhrasePointer pEndPhrase = m_pAlignEnd;
+    const QString endGroup = m_alignGroup;
+    const TrackPointer pEndTrack = m_pAlignTrack.lock();
+    dropPendingAlign();
+    if (!pEndPhrase || !pEndTrack || !hit.pPhrase) {
+        return;
+    }
+    // Where the two decks are and how fast they play, as of the last audio
+    // callback. Only used to tell which programme steps lie on the way; the
+    // engine works the alignment out itself, to the sample.
+    const PhraseAlignmentSnapshot::DeckState* pEndDeck = nullptr;
+    const PhraseAlignmentSnapshot::DeckState* pStartDeck = nullptr;
+    const PhraseAlignmentSnapshot::Snapshot& snapshot = PhraseAlignmentSnapshot::get();
+    for (const auto& deckState : snapshot.decks) {
+        if (deckState.group == endGroup) {
+            pEndDeck = &deckState;
+        } else if (deckState.group == hit.group) {
+            pStartDeck = &deckState;
+        }
+    }
+    if (!pEndDeck || !pStartDeck || pEndDeck->pTrack != pEndTrack ||
+            !pEndDeck->deck.phrases.contains(pEndPhrase)) {
+        return; // the track or the phrase picked first is gone
+    }
+    const mixxx::audio::FramePos alignedPosition = mixxx::phrasePreAlignPosition(
+            hit.pPhrase->getStartPosition(),
+            pStartDeck->deck.framesPerSecond,
+            pEndDeck->deck.position,
+            pEndPhrase->getEndPosition(),
+            pEndDeck->deck.framesPerSecond);
+    if (!alignedPosition.isValid()) {
+        return; // the first deck is past the end of its phrase already
+    }
+    // First the steps that would fire on the way, then the move: the engine
+    // takes both over with its next callback, in this order.
+    PhraseProgramSteps::instance().removeForAlign(endGroup,
+            pEndPhrase.get(),
+            pEndDeck->deck.position.value(),
+            hit.group,
+            hit.pPhrase.get(),
+            alignedPosition.value());
+    ControlObject::set(ConfigKey(hit.group, QStringLiteral("phrase_align_deck")),
+            pEndDeck->number);
+    ControlObject::set(ConfigKey(hit.group, QStringLiteral("phrase_align_end")),
+            pEndPhrase->getEndPosition().toEngineSamplePos());
+    ControlObject::set(ConfigKey(hit.group, QStringLiteral("phrase_align")),
+            hit.pPhrase->getStartPosition().toEngineSamplePos());
+}
+
 void WPhraseTimeline::handleLeftClick(const Hit& hit, Qt::KeyboardModifiers modifiers) {
     if (!hit.pPhrase) {
         return;
     }
     if (modifiers.testFlag(Qt::ShiftModifier)) {
+        dropPendingAlign();
         // Programming a step: first the phrase whose end triggers it, then
         // the phrase whose start is jumped to.
         if (!m_pPendingTrigger) {
@@ -448,19 +516,29 @@ void WPhraseTimeline::handleLeftClick(const Hit& hit, Qt::KeyboardModifiers modi
                     hit.group,
                     hit.pTrack,
                     hit.pPhrase);
-            m_pPendingTrigger.reset();
-            m_pPendingTrack.reset();
-            m_pendingGroup.clear();
+            dropPendingTrigger();
+        }
+        return;
+    }
+    if (modifiers.testFlag(Qt::ControlModifier)) {
+        // Lining two phrases up: first the phrase that ends, then, on
+        // another deck, the phrase that is to start at that moment. A second
+        // click on the same deck picks anew - a deck cannot be lined up
+        // against itself.
+        dropPendingTrigger();
+        if (!m_pAlignEnd || hit.group == m_alignGroup) {
+            m_alignGroup = hit.group;
+            m_pAlignTrack = hit.pTrack;
+            m_pAlignEnd = hit.pPhrase;
+            // Without this the next refresh could see Ctrl as not held yet
+            // and drop the pick again.
+            m_bCtrlHeld = true;
+        } else {
+            alignToPending(hit);
         }
         return;
     }
     const double start = hit.pPhrase->getStartPosition().toEngineSamplePos();
-    if (modifiers.testFlag(Qt::ControlModifier)) {
-        // Pre-align: the deck moves so that this phrase starts together with
-        // the next phrase change on the other deck (see PhraseControl).
-        ControlObject::set(ConfigKey(hit.group, QStringLiteral("phrase_prealign")), start);
-        return;
-    }
     // The deck jumps to the start of the phrase like to a hotcue.
     ControlObject::set(ConfigKey(hit.group, QStringLiteral("phrase_goto")), start);
 }
@@ -468,9 +546,7 @@ void WPhraseTimeline::handleLeftClick(const Hit& hit, Qt::KeyboardModifiers modi
 void WPhraseTimeline::handleRightClick(const Hit& hit, Qt::KeyboardModifiers modifiers) {
     if (modifiers.testFlag(Qt::ShiftModifier)) {
         PhraseProgramSteps::instance().clear();
-        m_pPendingTrigger.reset();
-        m_pPendingTrack.reset();
-        m_pendingGroup.clear();
+        dropPendingTrigger();
         return;
     }
     if (hit.pPhrase) {
@@ -610,8 +686,9 @@ void WPhraseTimeline::paintEvent(QPaintEvent* pEvent) {
         pNextTrigger = steps.first().pTrigger.get();
         pNextTarget = steps.first().pTarget.get();
     }
-    // The block under the pointer glows while Shift is held: programming.
-    const Phrase* pHovered = (m_bShiftHeld && m_bHovered)
+    // The block under the pointer glows while Shift or Ctrl is held:
+    // programming a step, or lining two phrases up.
+    const Phrase* pHovered = ((m_bShiftHeld || m_bCtrlHeld) && m_bHovered)
             ? hitTest(m_hoverPos).pPhrase.get()
             : nullptr;
     const bool blinkOn =
@@ -713,6 +790,17 @@ void WPhraseTimeline::paintEvent(QPaintEvent* pEvent) {
                             -ring + 0.5, -ring + 0.5, ring - 0.5, ring - 0.5));
                 }
                 painter.setPen(QPen(QColor(Qt::white), 1.0));
+                painter.drawRect(block.adjusted(0.5, 0.5, -0.5, -0.5));
+            }
+
+            if (pPhrase == m_pAlignEnd && blinkOn) {
+                // Picked to be lined up against: its end blinks, the edge the
+                // phrase picked next will start at.
+                const qreal edge = std::min<qreal>(3.0, block.width());
+                painter.fillRect(QRectF(block.right() - edge, block.top(), edge, block.height()),
+                        QColor(Qt::white));
+                painter.setPen(QPen(QColor(Qt::white), 1.0));
+                painter.setBrush(Qt::NoBrush);
                 painter.drawRect(block.adjusted(0.5, 0.5, -0.5, -0.5));
             }
 

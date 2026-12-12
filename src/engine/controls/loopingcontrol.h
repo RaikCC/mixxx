@@ -137,11 +137,15 @@ class LoopingControl : public EngineControl {
 
     // Generate a loop of 'beats' length. It can also do fractions for a
     // beatslicing effect.
+    // `followIntoLoop`: if the play position is left in front of a loop that
+    // was shortened from its start, it is moved into the loop as if it had
+    // been looping there all along. See slotLoopHalveFront().
     void slotBeatLoop(double loopSize,
             bool keepSetPoint = false,
             bool enable = true,
             LoopingControl::LoopAnchorPoint forcedAnchor =
-                    LoopingControl::LoopAnchorPoint::None);
+                    LoopingControl::LoopAnchorPoint::None,
+            bool followIntoLoop = false);
     void slotBeatLoopSizeChangeRequest(double beats);
     void slotBeatLoopToggle(double pressed);
     // Loops the phrase (src/track/phrase.h) at the play position, or leaves
@@ -171,6 +175,19 @@ class LoopingControl : public EngineControl {
     void slotLoopScale(double scaleFactor);
     void slotLoopDouble(double pressed);
     void slotLoopHalve(double pressed);
+    // `loop_halve_front` and `loop_double_front`: like loop_halve and
+    // loop_double, but the end of the loop stays and its start moves. Cutting
+    // a loop from the front keeps the part that leads into what follows.
+    //
+    // Different from loop_halve with `loop_anchor` set to the end: there a
+    // deck that is playing in the half that is cut off just plays on until it
+    // reaches the new start. Here it is moved at once, by whole lengths of the
+    // new loop, to where it would be had the loop been that short all along -
+    // what loop_halve does when it cuts the half the deck is in off the end.
+    // The move is a loop wrap, i.e. seamless; hintReader() keeps the places it
+    // can land on in the read cache.
+    void slotLoopHalveFront(double pressed);
+    void slotLoopDoubleFront(double pressed);
     void slotLoopRemove();
 
   private slots:
@@ -185,6 +202,9 @@ class LoopingControl : public EngineControl {
     void restoreLoopInfo();
 
     void clearActiveBeatLoop();
+    // Sets the size of the loop to `beats`, keeping its end. See
+    // slotLoopHalveFront().
+    void resizeLoopFromFront(double beats);
     void clearLoopInfoAndControls();
     void updateBeatLoopingControls();
     bool currentLoopMatchesBeatloopSize(const LoopInfo& loopInfo) const;
@@ -236,6 +256,8 @@ class LoopingControl : public EngineControl {
     ControlObject* m_pCOLoopScale;
     ControlPushButton* m_pLoopHalveButton;
     ControlPushButton* m_pLoopDoubleButton;
+    ControlPushButton* m_pLoopHalveFrontButton;
+    ControlPushButton* m_pLoopDoubleFrontButton;
     ControlPushButton* m_pLoopRemoveButton;
     ControlObject* m_pSlipEnabled;
     RateControl* m_pRateControl;

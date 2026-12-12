@@ -19,6 +19,17 @@
 namespace {
 constexpr mixxx::audio::FrameDiff_t kMinimumAudibleLoopSizeFrames = 150;
 
+/// For how many cuts of the active loop from the front in a row the landing
+/// places are kept in the read cache, and how much around each of them: the
+/// audio is read ahead of what is heard, more so with a time stretcher.
+/// A play head this close to a whole number of loop lengths away from the
+/// start of a resized loop counts as exactly that far away.
+constexpr double kWholeLoopLengthToleranceFrames = 0.01;
+
+constexpr int kFrontCutHints = 3;
+constexpr SINT kFrontCutHintFramesBefore = 8192;
+constexpr SINT kFrontCutHintFramesAfter = 16384;
+
 // returns true if a is valid and is fairly close to target (within +/- 1 frame).
 bool positionNear(mixxx::audio::FramePos a, mixxx::audio::FramePos target) {
     return a.isValid() && a > target - 1 && a < target + 1;
@@ -241,6 +252,18 @@ LoopingControl::LoopingControl(const QString& group,
     m_pLoopDoubleButton->setKbdRepeatable(true);
     connect(m_pLoopDoubleButton, &ControlObject::valueChanged,
             this, &LoopingControl::slotLoopDouble);
+    m_pLoopHalveFrontButton = new ControlPushButton(ConfigKey(group, "loop_halve_front"));
+    m_pLoopHalveFrontButton->setKbdRepeatable(true);
+    connect(m_pLoopHalveFrontButton,
+            &ControlObject::valueChanged,
+            this,
+            &LoopingControl::slotLoopHalveFront);
+    m_pLoopDoubleFrontButton = new ControlPushButton(ConfigKey(group, "loop_double_front"));
+    m_pLoopDoubleFrontButton->setKbdRepeatable(true);
+    connect(m_pLoopDoubleFrontButton,
+            &ControlObject::valueChanged,
+            this,
+            &LoopingControl::slotLoopDoubleFront);
 
     m_pLoopRemoveButton = new ControlPushButton(ConfigKey(group, "loop_remove"));
     m_pLoopRemoveButton->setButtonMode(mixxx::control::ButtonMode::Trigger);
@@ -269,6 +292,8 @@ LoopingControl::~LoopingControl() {
     delete m_pCOLoopScale;
     delete m_pLoopHalveButton;
     delete m_pLoopDoubleButton;
+    delete m_pLoopHalveFrontButton;
+    delete m_pLoopDoubleFrontButton;
     delete m_pLoopRemoveButton;
 
     delete m_pCOBeatLoop;
@@ -364,6 +389,30 @@ void LoopingControl::slotLoopDouble(double pressed) {
         return;
     }
     m_pCOBeatLoopSize->set(m_pCOBeatLoopSize->get() * 2.0);
+}
+
+void LoopingControl::slotLoopHalveFront(double pressed) {
+    if (pressed <= 0.0) {
+        return;
+    }
+    resizeLoopFromFront(m_pCOBeatLoopSize->get() / 2.0);
+}
+
+void LoopingControl::slotLoopDoubleFront(double pressed) {
+    if (pressed <= 0.0) {
+        return;
+    }
+    resizeLoopFromFront(m_pCOBeatLoopSize->get() * 2.0);
+}
+
+void LoopingControl::resizeLoopFromFront(double beats) {
+    // The same limits beatloop_size has, see slotBeatLoopSizeChangeRequest().
+    const double maxBeatLoopSize = s_dBeatSizes[sizeof(s_dBeatSizes) / sizeof(s_dBeatSizes[0]) - 1];
+    const double minBeatLoopSize = s_dBeatSizes[0];
+    if (beats < minBeatLoopSize || beats > maxBeatLoopSize) {
+        return;
+    }
+    slotBeatLoop(beats, true, false, LoopAnchorPoint::End, true);
 }
 
 void LoopingControl::process(const double rate,
@@ -610,6 +659,46 @@ void LoopingControl::hintReader(gsl::not_null<HintVector*> pHintList) {
                     loopInfo.endPosition.toUpperFrameBoundary().value());
             loop_hint.frameCount = Hint::kFrameCountBackward;
             pHintList->append(loop_hint);
+        }
+        // Where the deck would land if the loop were cut from the front now
+        // (loop_halve_front), once, twice or three times in a row. That lies
+        // ahead of the deck, in a part of the loop that may not have been
+        // read yet; without the hint the cut would be followed by a moment of
+        // silence. Cutting from the end lands on what was played a moment
+        // ago and needs none.
+        const mixxx::audio::FramePos current = m_currentPosition.getValue();
+        if (loopInfo.startPosition.isValid() && loopInfo.endPosition.isValid() &&
+                current.isValid() && current >= loopInfo.startPosition &&
+                current < loopInfo.endPosition) {
+            mixxx::audio::FrameDiff_t length = loopInfo.endPosition - loopInfo.startPosition;
+            for (int i = 0; i < kFrontCutHints; ++i) {
+                length /= 2.0;
+                if (length < kMinimumAudibleLoopSizeFrames) {
+                    break;
+                }
+                const mixxx::audio::FramePos target = adjustedPositionInsideAdjustedLoop(
+                        current,
+                        false,
+                        loopInfo.startPosition,
+                        loopInfo.endPosition,
+                        loopInfo.endPosition - length,
+                        loopInfo.endPosition);
+                if (!target.isValid()) {
+                    continue; // already inside what would be left
+                }
+                Hint hint;
+                hint.type = Hint::Type::LoopStartEnabled;
+                hint.frame = static_cast<SINT>(target.toLowerFrameBoundary().value()) -
+                        kFrontCutHintFramesBefore;
+                hint.frameCount = kFrontCutHintFramesBefore + kFrontCutHintFramesAfter;
+                if (hint.frame < 0) {
+                    hint.frameCount += hint.frame;
+                    hint.frame = 0;
+                }
+                if (hint.frameCount > 0) {
+                    pHintList->append(hint);
+                }
+            }
         }
     } else {
         if (loopInfo.startPosition.isValid()) {
@@ -1556,7 +1645,8 @@ mixxx::audio::FramePos LoopingControl::findQuantizedBeatloopStart(
 void LoopingControl::slotBeatLoop(double beats,
         bool keepSetPoint,
         bool enable,
-        LoopAnchorPoint forcedAnchor) {
+        LoopAnchorPoint forcedAnchor,
+        bool followIntoLoop) {
     // If this is a "new" loop, stop tracking saved loop changes
     if (!keepSetPoint) {
         emit loopReset();
@@ -1717,6 +1807,14 @@ void LoopingControl::slotBeatLoop(double beats,
         }
         break;
     case LoopAnchorPoint::End:
+        if (followIntoLoop && keepSetPoint && m_bLoopingEnabled) {
+            // The start of an active loop was moved: where the deck goes is
+            // decided where the audio is read, see nextTrigger(). A deck that
+            // the new start has overtaken is moved into the loop, any other
+            // one is left alone (adjustedPositionInsideAdjustedLoop()).
+            newloopInfo.seekMode = LoopSeekMode::Changed;
+            break;
+        }
         // If the end point is behind the current position and the loop is enabled, seek backward .
         if (!(enable || m_bLoopingEnabled) || newloopInfo.endPosition > currentPosition) {
             newloopInfo.seekMode = LoopSeekMode::MovedOut;
@@ -2016,10 +2114,23 @@ mixxx::audio::FramePos LoopingControl::adjustedPositionInsideAdjustedLoop(
     } else if (adjustedPosition < newLoopStartPosition) {
         // In case play head has already been looped back to the old loop in position,
         // seek in whole loop size steps forward until we are in the new loop boundaries
-        double adjustSteps =
-                ceil((newLoopStartPosition.value() - adjustedPosition.value()) /
-                        newLoopSize);
-        adjustedPosition += adjustSteps * newLoopSize;
+        const double stepsExact =
+                (newLoopStartPosition.value() - adjustedPosition.value()) / newLoopSize;
+        if (std::abs(stepsExact - std::round(stepsExact)) * newLoopSize <
+                kWholeLoopLengthToleranceFrames) {
+            // The play head is a whole number of loop lengths in front of
+            // the new in point, e.g. it stands on the in point of a loop
+            // that is now cut from the front. The place that corresponds to
+            // it is the new in point itself. Worked out like below this
+            // would depend on which way the division is rounded: a hair's
+            // breadth above the whole number makes ceil() go one step too
+            // far, and the play head lands on, or just in front of, the out
+            // point (with beat lengths that are not whole frames, i.e.
+            // nearly always).
+            adjustedPosition = newLoopStartPosition;
+        } else {
+            adjustedPosition += ceil(stepsExact) * newLoopSize;
+        }
         DEBUG_ASSERT(adjustedPosition >= newLoopStartPosition);
         VERIFY_OR_DEBUG_ASSERT(adjustedPosition < newLoopEndPosition) {
             // This can happen when offset calculation above has double precision

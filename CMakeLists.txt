@@ -2817,6 +2817,7 @@ if(BUILD_TESTING)
     src/test/taglibtest.cpp
     src/test/trackdao_test.cpp
     src/test/phrase_test.cpp
+    src/test/loopfrontcut_test.cpp
     src/test/phrasecontrol_test.cpp
     src/test/phraseprogram_test.cpp
     src/test/phraseprogramsteps_test.cpp

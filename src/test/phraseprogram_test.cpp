@@ -1,76 +1,17 @@
 #include "engine/phraseprogram.h"
 
-#include <QFile>
-#include <QTemporaryDir>
-#include <QTest>
 #include <gtest/gtest.h>
-#include <cmath>
-#include <memory>
-#include <vector>
 
-#include "control/controlobject.h"
-#include "engine/enginebuffer.h"
-#include "test/signalpathtest.h"
+#include "test/sawtoothenginetest.h"
 #include "track/beats.h"
 #include "track/bpm.h"
-#include "track/track.h"
 
 using mixxx::audio::FramePos;
+using namespace sawtoothtest;
 
 namespace {
 constexpr int kDeck1 = 0;
 constexpr int kDeck2 = 1;
-
-constexpr int kTrackSampleRate = 44100;
-constexpr int kTrackSeconds = 60;
-/// The test track is a sawtooth with this period in frames (a prime), so
-/// the value of a sample tells where in the track it comes from, at least
-/// within a period.
-constexpr int kSawPeriod = 4999;
-
-/// The sample of the test track at a frame, as the 16 bit value in the file.
-qint16 trackSample(qint64 frame) {
-    const double phase = static_cast<double>(frame % kSawPeriod) / kSawPeriod;
-    return static_cast<qint16>(std::lround((phase - 0.5) * 32767.0));
-}
-
-/// The same as the engine gets it.
-double trackValue(qint64 frame) {
-    return trackSample(frame) / 32768.0;
-}
-
-void writeLe(QByteArray* pData, quint32 value, int bytes) {
-    for (int i = 0; i < bytes; ++i) {
-        pData->append(static_cast<char>((value >> (8 * i)) & 0xff));
-    }
-}
-
-/// Writes the test track: 16 bit stereo, both channels the same.
-bool writeTestTrack(const QString& path) {
-    const quint32 frames = kTrackSeconds * kTrackSampleRate;
-    const quint32 dataBytes = frames * 4;
-    QByteArray data;
-    data.reserve(static_cast<int>(dataBytes) + 44);
-    data.append("RIFF");
-    writeLe(&data, 36 + dataBytes, 4);
-    data.append("WAVEfmt ");
-    writeLe(&data, 16, 4);
-    writeLe(&data, 1, 2); // PCM
-    writeLe(&data, 2, 2); // channels
-    writeLe(&data, kTrackSampleRate, 4);
-    writeLe(&data, kTrackSampleRate * 4, 4);
-    writeLe(&data, 4, 2);
-    writeLe(&data, 16, 2);
-    data.append("data");
-    writeLe(&data, dataBytes, 4);
-    for (quint32 frame = 0; frame < frames; ++frame) {
-        const auto sample = static_cast<quint16>(trackSample(frame));
-        writeLe(&data, sample, 2);
-        writeLe(&data, sample, 2);
-    }
-    QFile file(path);
-    return file.open(QIODevice::WriteOnly) && file.write(data) == data.size();
-}
 } // namespace
 
 /// Programmed jumps between phrases (PhraseProgram), run on the real engine
@@ -78,42 +19,17 @@ bool writeTestTrack(const QString& path) {
 /// audio, which the mocked engine of other tests does not have. The steps are
 /// given as positions here; the GUI side that derives them from phrases is
 /// tested in phraseprogramsteps_test.cpp.
-class PhraseProgramTest : public BaseSignalPathTest {
+class PhraseProgramTest : public SawtoothEngineTest {
   protected:
-    static void SetUpTestSuite() {
-        s_pTrackDir = std::make_unique<QTemporaryDir>();
-        ASSERT_TRUE(s_pTrackDir->isValid());
-        ASSERT_TRUE(writeTestTrack(trackPath()));
-    }
-
-    static void TearDownTestSuite() {
-        s_pTrackDir.reset();
-    }
-
-    static QString trackPath() {
-        return s_pTrackDir->filePath(QStringLiteral("sawtooth.wav"));
-    }
-
     void SetUp() override {
         PhraseProgram::instance().resetForTest();
-        BaseSignalPathTest::SetUp();
-        m_pTrack1 = Track::newTemporary(trackPath());
-        m_pTrack2 = Track::newTemporary(trackPath());
-        loadTrack(m_pMixerDeck1, m_pTrack1);
-        loadTrack(m_pMixerDeck2, m_pTrack2);
-        m_sampleRate = kTrackSampleRate;
-        ASSERT_DOUBLE_EQ(m_sampleRate,
-                ControlObject::get(ConfigKey(QStringLiteral("[App]"),
-                        QStringLiteral("samplerate"))));
-        ControlObject::set(ConfigKey(m_sGroup1, "quantize"), 0.0);
-        ControlObject::set(ConfigKey(m_sGroup2, "quantize"), 0.0);
-        ProcessBuffer();
+        SawtoothEngineTest::SetUp();
         // The steps the freshly loaded tracks made the engine drop.
         drainEvents();
     }
 
     void TearDown() override {
-        BaseSignalPathTest::TearDown();
+        SawtoothEngineTest::TearDown();
         PhraseProgram::instance().resetForTest();
     }
 
@@ -123,11 +39,6 @@ class PhraseProgramTest : public BaseSignalPathTest {
         }
     }
 
-    /// Frames for a time in seconds of the track.
-    double frames(double seconds) const {
-        return seconds * m_sampleRate;
-    }
-
     /// How far in front of an end the tests put a deck to let it play over
     /// that end. More than half a second: a deck that a jump put closer has
     /// not "played" the phrase, see LandingInFrontOfAnEndByAJumpDoesNotFire.
@@ -135,31 +46,6 @@ class PhraseProgramTest : public BaseSignalPathTest {
         return frames(0.7);
     }
 
-    /// Gives the thread that reads the audio time to fetch what the engine
-    /// has asked for. The engine never waits for it: what has not been read
-    /// yet is played as silence.
-    void settle() {
-        ProcessBuffer();
-        QTest::qSleep(40);
-    }
-
-    void seek(EngineDeck* pChannel, double position) {
-        pChannel->getEngineBuffer()->queueNewPlaypos(
-                FramePos(position), EngineBuffer::SEEK_EXACT);
-        ProcessBuffer();
-    }
-
-    double position(EngineDeck* pChannel) {
-        return pChannel->getEngineBuffer()->getExactPlayPos().value();
-    }
-
-    bool isPlaying(const QString& group) {
-        return ControlObject::get(ConfigKey(group, "play")) > 0.0;
-    }
-
-    void play(const QString& group) {
-        ControlObject::set(ConfigKey(group, "play"), 1.0);
-    }
 
     quint32 addStep(int triggerDeck, double triggerEnd, int targetDeck, double targetStart) {
         PhraseProgram::Step step;
@@ -189,100 +75,9 @@ class PhraseProgramTest : public BaseSignalPathTest {
         ASSERT_GE(position(m_pChannel1), point);
     }
 
-    // --- looking at the audio ---
-
-    /// Processes `buffers` buffers slowly enough for the reading thread to
-    /// keep up and appends the left channel of the main output to m_audio.
-    void record(int buffers) {
-        for (int i = 0; i < buffers; ++i) {
-            QTest::qSleep(2);
-            ProcessBuffer();
-            const auto main = m_pEngineMixer->getMainBuffer();
-            for (int sample = 0; sample < kProcessBufferSize; sample += 2) {
-                m_audio.push_back(main[sample]);
-            }
-        }
-    }
-
-    /// The factor between the samples of the track and the main output,
-    /// measured on m_audio[from, to), which plays the track from
-    /// `trackFrameAtFrom` at normal speed.
-    double measureGain(int from, int to, qint64 trackFrameAtFrom) const {
-        double sumOutput = 0.0;
-        double sumTrack = 0.0;
-        for (int i = from; i < to; ++i) {
-            const double expected = trackValue(trackFrameAtFrom + (i - from));
-            sumOutput += m_audio[i] * expected;
-            sumTrack += expected * expected;
-        }
-        return sumOutput / sumTrack;
-    }
-
-    /// The largest deviation of m_audio[from, to) from the track played from
-    /// `trackFrameAtFrom` at normal speed with `gain`.
-    double deviation(int from, int to, qint64 trackFrameAtFrom, double gain) const {
-        double worst = 0.0;
-        for (int i = from; i < to; ++i) {
-            const double expected = gain * trackValue(trackFrameAtFrom + (i - from));
-            worst = std::max(worst, std::abs(m_audio[i] - expected));
-        }
-        return worst;
-    }
-
-    double loudest(int from, int to) const {
-        double worst = 0.0;
-        for (int i = from; i < to; ++i) {
-            worst = std::max(worst, std::abs(static_cast<double>(m_audio[i])));
-        }
-        return worst;
-    }
-
-    /// Where in m_audio[from, to) the sawtooth falls back from its highest
-    /// to its lowest value: the place of the steepest drop. A time stretcher
-    /// does not reproduce the samples, but it keeps this edge.
-    int steepestDrop(int from, int to) const {
-        int best = from;
-        double bestDrop = 0.0;
-        for (int i = from + 16; i < to - 16; ++i) {
-            const double drop = m_audio[i - 16] - m_audio[i + 16];
-            if (drop > bestDrop) {
-                bestDrop = drop;
-                best = i;
-            }
-        }
-        return best;
-    }
-
-    /// The first sample of m_audio[from, to) louder than `level`, or -1.
-    int firstLouderThan(int from, int to, double level) const {
-        for (int i = from; i < to; ++i) {
-            if (std::abs(static_cast<double>(m_audio[i])) > level) {
-                return i;
-            }
-        }
-        return -1;
-    }
-
-    void useKeylock(const QString& group) {
-        ControlObject::set(ConfigKey(QStringLiteral("[App]"), QStringLiteral("keylock_engine")),
-                static_cast<double>(
-                        EngineBuffer::isKeylockEngineAvailable(
-                                EngineBuffer::KeylockEngine::RubberBandFiner)
-                                ? EngineBuffer::KeylockEngine::RubberBandFiner
-                                : EngineBuffer::KeylockEngine::RubberBandFaster));
-        ControlObject::set(ConfigKey(group, "keylock"), 1.0);
-        ProcessBuffer();
-    }
-
-    static std::unique_ptr<QTemporaryDir> s_pTrackDir;
-    TrackPointer m_pTrack1;
-    TrackPointer m_pTrack2;
-    double m_sampleRate{};
     quint32 m_lastId{0};
-    std::vector<CSAMPLE> m_audio;
 };
 
-std::unique_ptr<QTemporaryDir> PhraseProgramTest::s_pTrackDir;
 
 TEST_F(PhraseProgramTest, ProgrammingChangesNothing) {
     seek(m_pChannel1, frames(1.0));

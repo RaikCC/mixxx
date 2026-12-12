@@ -795,6 +795,10 @@ bool EngineBuffer::takeProgramJumpTaken() {
     return m_pLoopingControl->takeProgramJumpTaken();
 }
 
+int EngineBuffer::cacheMissTotal() const {
+    return m_pReadAheadManager->cacheMissTotal();
+}
+
 double EngineBuffer::fractionalPlayposFromAbsolute(mixxx::audio::FramePos absolutePlaypos) {
     if (!m_trackEndPositionOld.isValid()) {
         return 0.0;

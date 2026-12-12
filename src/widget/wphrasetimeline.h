@@ -35,7 +35,14 @@ class SkinContext;
 ///    a jump to a hotcue (`phrase_goto`, see PhraseControl).
 ///  - Dragging a row sideways moves its deck along, like dragging a scrolling
 ///    waveform does, only much faster: the strip shows minutes.
-///  - Ctrl + click pre-aligns the deck to the phrase (`phrase_prealign`).
+///  - Ctrl + click lines two phrases up: the first click picks a phrase on one
+///    deck, the second a phrase on another deck. The deck of the second click
+///    is moved at once so that its phrase starts at the moment the first
+///    phrase ends (`phrase_align`, see PhraseControl), and starts playing if
+///    the other deck is. Programme steps that would fire on the way are
+///    removed (PhraseProgramSteps::removeForAlign()). Letting go of Ctrl in
+///    between drops the pick; while Ctrl is held the block under the pointer
+///    glows, and the picked block blinks.
 ///  - Shift + click programmes a step (see engine/phraseprogram.h): the first
 ///    click picks the phrase whose end triggers it, the second the phrase
 ///    whose start is jumped to. Letting go of Shift in between drops the
@@ -133,6 +140,11 @@ class WPhraseTimeline : public WWidget {
     void releaseScrub();
 
     void handleLeftClick(const Hit& hit, Qt::KeyboardModifiers modifiers);
+    /// The second Ctrl + click: lines the deck of `hit` up against the phrase
+    /// picked by the first.
+    void alignToPending(const Hit& hit);
+    void dropPendingTrigger();
+    void dropPendingAlign();
     void handleRightClick(const Hit& hit, Qt::KeyboardModifiers modifiers);
 
     UserSettingsPointer m_pConfig;
@@ -165,10 +177,17 @@ class WPhraseTimeline : public WWidget {
     TrackWeakPointer m_pPendingTrack;
     PhrasePointer m_pPendingTrigger;
 
-    // Where the pointer is, for the glow under it while Shift is held.
+    // Lining two phrases up: the phrase picked first, whose end the phrase
+    // picked next is going to start at.
+    QString m_alignGroup;
+    TrackWeakPointer m_pAlignTrack;
+    PhrasePointer m_pAlignEnd;
+
+    // Where the pointer is, for the glow under it while Shift or Ctrl is held.
     bool m_bHovered{false};
     QPointF m_hoverPos;
     bool m_bShiftHeld{false};
+    bool m_bCtrlHeld{false};
     // Dragging the top edge: the height and the pointer position (global y)
     // at the press.
     bool m_bResizing{false};

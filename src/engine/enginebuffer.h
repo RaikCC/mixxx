@@ -258,6 +258,9 @@ class EngineBuffer : public EngineObject {
     void clearProgramJump();
     bool takeProgramJumpTaken();
 
+    /// See ReadAheadManager::cacheMissTotal(). For tests.
+    int cacheMissTotal() const;
+
     void verifyPlay();
 
   public slots:
