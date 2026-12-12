@@ -348,7 +348,9 @@ Phrase hat ihren eigenen Anfang und ihre eigene Länge, es gibt kein Raster.
     mehr untersucht.)
   - Doppelklick oder Rechtsklick auf eine Phrase öffnet das Menü (Typ ändern,
     löschen).
-  - Bei eingeschaltetem Quantize rasten Anfang und Ende auf Beats ein.
+  - **Anfang und Ende liegen immer auf Beats**, sobald der Track ein
+    Beatgrid hat — egal ob Quantize an ist (seit 2026-12-13, vorher nur mit
+    Quantize). Einzelheiten unter „Ganze Beats" weiter unten.
   - Den Typ einer Phrase ändert man nachträglich über ihr Menü.
   - Bei ausgeschaltetem Editiermodus verhält sich die Waveform wie vorher, der
     Doppelklick legt dann wieder eine ETA Note an.
@@ -812,6 +814,77 @@ Phrase hat ihren eigenen Anfang und ihre eigene Länge, es gibt kein Raster.
   `[Phrases]` der `mixxx.cfg`; Schlüssel, Vorgaben und Grenzen in
   `src/waveform/phrasesettings.h`. Gelesen wird dort, wo der Wert gebraucht
   wird, jedes Mal neu — kein Zwischenspeicher, „Anwenden" wirkt sofort.
+- **Ganze Beats (2026-12-13):** Eine Phrase ist immer eine ganze Zahl Beats
+  lang. Raik: „Die Phrases sollten sowieso nur ganzzahlige Beatlängen
+  haben." Krumme Längen waren auf zwei Wegen entstanden (5 von 470 Phrases
+  in seiner Bibliothek):
+  - **Abschneiden am Track-Ende.** Das Track-Ende liegt fast nie auf einem
+    Beat; eine Phrase, die dort endete, wurde mittendrin abgeschnitten
+    (3,73 Beats) und behielt die krumme Länge beim Verschieben („Be Gone":
+    30,9 Beats, einen Beat vor dem Ende).
+  - **Raster nach dem Setzen verschoben.** Phrasen sind Frame-Positionen.
+    Wird das Beatgrid korrigiert, blieben sie liegen; zog man danach eine
+    Kante, rastete sie aufs neue Raster, die andere stand auf dem alten
+    („Nero": 24,02 Beats).
+
+  Dagegen zwei Dinge:
+  - **Der Editor rechnet in Beats** (`PhraseLayout::placeNewOnBeats`,
+    `moveOnBeats`, `resizeStartOnBeats`, `resizeEndOnBeats`; die Fassungen
+    ohne `OnBeats` gelten nur noch für Tracks ohne Beatgrid). Jede Kante geht
+    auf den nächsten Beat, und **jede Grenze gilt in ganzen Beats**: Vor der
+    nächsten Phrase oder dem Track-Ende endet eine Phrase auf dem letzten
+    Beat, der noch passt. Hinter der letzten Phrase eines Tracks bleibt
+    deshalb weniger als ein Beat Audio ohne Phrase — von Raik so gewollt.
+    Verschieben behält die Beat-Zahl, nicht die Frame-Länge.
+  - **Phrasen folgen dem Raster** (`Track::followBeatsChange()` →
+    `PhraseLayout::snapAllToBeats`): Bei *jeder* Änderung des Beatgrids geht
+    jede Kante auf den nächsten Beat des neuen Rasters. Eine Phrase von 32
+    Beats bleibt eine von 32 Beats auf dem korrigierten Raster; Phrasen, die
+    neben dem Raster lagen, liegen danach darauf.
+
+  **Variables Tempo:** Alles zählt in den Beats, die der Track hat
+  (`Beats`-Iteratoren), nicht in einer festen Beatlänge. Eine Phrase über
+  einen Tempowechsel ist in Frames kürzer oder länger, aber 32 Beats (Test
+  `WithAChangingTempoAPhraseIsStillAWholeNumberOfBeats`). Ohne Beatgrid gibt
+  es nichts zu zählen, dort bleibt es bei freien Positionen.
+  **Altbestand:** Eine Phrase, deren *andere* Kante neben dem Raster liegt,
+  behält diese Kante, bis man sie anfasst oder das Raster sich ändert —
+  beim Laden wird nichts stillschweigend verschoben, weil dann nicht klar
+  ist, ob Raster oder Phrase stimmt.
+- **Marken folgen dem Raster (2026-12-13):** Wird das Beatgrid eines Tracks
+  korrigiert, bleiben Hotcues, Loops (gespeicherte und der aktive), ETA
+  Notes, Hauptcue, Intro-/Outro-Marken und der Downbeat **auf ihrem Beat**.
+  Upstream lässt sie liegen; Raik hat das zweimal von Hand nachziehen lassen
+  („Rave The Planet", „Be Gone") und dann so bestellt. Regel in
+  `src/track/beatfollow.h`:
+  - Nur was **auf einem Beat des alten Rasters** lag (±0,5 Frames), wandert.
+    Ein Hauptcue am ersten Ton oder ein nach Gehör gesetzter Hotcue gehört
+    zum Audio und bleibt.
+  - Es wandert auf den **nächsten Beat des neuen Rasters, wenn der weniger
+    als einen Viertelbeat entfernt ist.** Das deckt Korrekturen ab:
+    Verschieben, kleine Tempoänderung, jeder einzelne Schritt beim
+    Gedrückthalten. Ist er weiter weg, wurde das Raster nicht korrigiert,
+    sondern ersetzt (halbes Tempo, andere BPM eingetippt, Neuanalyse) —
+    dann ist nicht zu entscheiden, welche neue Linie die alte ist, und die
+    Marke bleibt im Audio. Der Viertelbeat ist bewusst vorsichtig gewählt:
+    lieber eine Marke liegen lassen als einen Hotcue um einen halben Beat
+    versetzen. (Beatgrid um genau einen halben Beat schieben nimmt die
+    Marken deshalb nicht mit.)
+  - Loops: beide Enden zusammen oder keins.
+  - **Die Engine muss mitziehen** (`LoopingControl::trackBeatsUpdated()`):
+    Sie hält ihre eigene Kopie des aktiven Loops und schreibt sie bei jeder
+    Loop-Änderung in den Hotcue zurück, auf dem der Loop gespeichert ist.
+    Zöge nur der Track die Cue nach, käme mit dem nächsten Halbieren die
+    Stelle auf dem alten Raster zurück (dieselbe Bindung, die am 2026-12-09
+    den Loop auf Hotcue 8 gekostet hat). Test
+    `TheActiveLoopFollowsAndSoDoesTheLoopSavedOnAHotcue`.
+  - **Rückgängig** (`beats_undo_adjustment`) stellt das alte Raster her, und
+    die Marken gehen nach derselben Regel zurück. Ein **gesperrtes** Raster
+    ändert sich nicht, also wandert nichts.
+  - Wo: `Track::setBeatsWhileLocked()` merkt sich das Raster vor der ersten
+    Änderung, `Track::emitBeatsAndBpmUpdated()` zieht nach, bevor die
+    Änderung gemeldet wird — gilt damit für jeden Weg, auf dem ein Track ein
+    neues Raster bekommt.
 - **Keine Überlappung, Lücken erlaubt.** Die Regeln stehen als reine Funktionen
   in `mixxx::PhraseLayout` (`src/track/phrase.h`) und sind in
   `src/test/phrase_test.cpp` getestet: Eine Phrase stoppt beim Verschieben und
@@ -875,6 +948,7 @@ Phrase hat ihren eigenen Anfang und ihre eigene Länge, es gibt kein Raster.
   `src/engine/phraseprogram.{h,cpp}`, `src/waveform/phraseprogramsteps.{h,cpp}`,
   `src/test/phraseprogram_test.cpp`, `src/test/phraseprogramsteps_test.cpp`,
   `src/test/loopfrontcut_test.cpp`, `src/test/sawtoothenginetest.h`,
+  `src/track/beatfollow.{h,cpp}`, `src/test/beatfollow_test.cpp`,
   `src/waveform/phrasealignmentsnapshot.{h,cpp}`, `src/widget/wphrasetimeline.{h,cpp}`,
   `src/waveform/phrasesettings.h`, `src/preferences/dialog/dlgprefphrases.{h,cpp}`,
   `res/images/preferences/{dark,light}/ic_preferences_phrases.svg`,
@@ -998,6 +1072,12 @@ ninja -j6 mixxx-test && ./mixxx-test    # -j6: volle Parallelität → OOM
   WAV-Datei im Fixture-Aufbau, der Test misst danach 0 statt 4 Stems. Isoliert
   (`ctest -R 'StemControlTest.*ALAC_24bit'`) besteht er zuverlässig. Vor dem
   Verdächtigen eigener Änderungen also erst isoliert nachfahren.
+  Unter `ctest -j6` stürzen dieselben Stem-Tests außerdem gelegentlich mit
+  **SEGFAULT** ab (`StemCount`/`StemColor`, AAC und ALAC, ein bis drei pro
+  Lauf). Gegengeprüft am 2026-12-13: Der unveränderte Build vom 2026-12-10
+  in `mixxx-src` zeigt es in 3 von 6 Läufen von `ctest -j6 -R StemControlTest`
+  genauso, nacheinander (`./mixxx-test --gtest_filter='StemControlTest*'`)
+  laufen sie fünfmal von fünf durch. Ursache nicht untersucht.
 - **Ebenfalls flaky, und zwar durch den Fork:**
   `EngineSyncTest.ImplicitLeaderToInternalClock` fällt lokal in grob einem
   Drittel der Läufe durch (gemessen 2026-12-10 auf dem G9, auch einzeln und
