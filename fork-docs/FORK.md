@@ -335,6 +335,17 @@ Phrase hat ihren eigenen Anfang und ihre eigene Länge, es gibt kein Raster.
     lang ist. In der DB stehen dann negative Positionen; `PhrasesDAO` liest
     sie deshalb nicht über `fromEngineSamplePosMaybeInvalid()`, das −1 als
     „keine Position" deutet.
+  - **Hinter dem Track-Ende ist Schluss — bewusst.** Am 2026-12-12 durften
+    Phrasen für ein paar Stunden auch hinter dem Track-Ende enden (Raiks
+    Wunsch: das Outro von „Rave The Planet" hat nur 31 Beats, weil die Datei
+    vorher aufhört), samt Phrase-Loop über das Ende hinaus und
+    Programmschritten, die an einem Ende hinter dem Track-Ende feuern. Raik
+    hat es am selben Abend zurücknehmen lassen: „mit einer vollständigen
+    Aufnahme gibt es das Problem nie, es ist ein Problem des Tracks, nicht
+    von Mixxx." Nicht wieder vorschlagen; die Abhilfe ist eine vollständige
+    Aufnahme. (Bei seiner Probe hielt das Deck im Phrase-Loop trotzdem am
+    Track-Ende an, obwohl der Test auf der echten Engine durchlief — nicht
+    mehr untersucht.)
   - Doppelklick oder Rechtsklick auf eine Phrase öffnet das Menü (Typ ändern,
     löschen).
   - Bei eingeschaltetem Quantize rasten Anfang und Ende auf Beats ein.
@@ -369,14 +380,87 @@ Phrase hat ihren eigenen Anfang und ihre eigene Länge, es gibt kein Raster.
   zu skalieren, griff in der echten Oberfläche nie, weil das Feld die −1
   sofort überschreibt — im Unit-Test ohne Widget fiel das nicht auf. Solche
   Rückkopplungen über Skin-Widgets nur mit laufender Oberfläche prüfen.
+- **Loop von vorne kürzen und verlängern (2026-12-12):** Controls
+  `loop_halve_front` und `loop_double_front` (`LoopingControl`). Wie
+  `loop_halve`/`loop_double`, aber das **Ende** des Loops bleibt und der
+  Anfang wandert — man behält den Teil, der in das führt, was danach kommt.
+  Am Inpulse 500: Shift + Loop-Encoder drehen, solange ein Loop aktiv ist.
+  **Der Anfang wandert in Drehrichtung:** nach rechts in den Loop hinein
+  (halbieren), nach links hinaus (verdoppeln) — also umgekehrt zum Drehen
+  ohne Shift, bei dem das Ende wandert und links halbiert. Raik denkt beim
+  Drehen an den Rand, den er bewegt, nicht an „kürzer" oder „länger"; die
+  erste Fassung (links = halbieren wie ohne Shift) hat er am 2026-12-12
+  gleich umdrehen lassen.
+  - **Upstream kann das im Prinzip schon:** der Umschalter `loop_anchor`
+    (Knopf in den Loop-Controls von LateNight) lässt `loop_halve` den Anfang
+    statt des Endes bewegen. Zwei Gründe für eigene Controls: Der Umschalter
+    gilt auch für das *Anlegen* von Loops, und ein Deck, das gerade in der
+    abgeschnittenen Hälfte spielt, wird dort **nicht versetzt** — es spielt
+    weiter, bis es den neuen Anfang erreicht (bei 32 Beats also bis zu 16
+    Beats lang). Beim Kürzen von hinten versetzt Mixxx das Deck dagegen
+    sofort; genau das wollte Raik auch von vorne.
+  - **Was die eigenen Controls anders machen:** Sie setzen
+    `LoopSeekMode::Changed`. Damit entscheidet `nextTrigger()` beim Lesen des
+    Audios, und `adjustedPositionInsideAdjustedLoop()` — schon für das Kürzen
+    von hinten da — schiebt das Deck in ganzen Längen des neuen Loops nach
+    vorn: gleiche Stelle im Takt, im Rest des Loops. Das ist ein Loop-Umbruch
+    an der Lesestelle, kein Seek: Der Stretcher läuft durch.
+  - **Die Landestelle liegt voraus und muss im Lese-Cache sein.** Beim Kürzen
+    von hinten landet das Deck auf etwas, das es gerade gespielt hat; von
+    vorne auf etwas, das bei einem langen Loop noch nie gelesen wurde.
+    `LoopingControl::hintReader()` meldet deshalb bei aktivem Loop laufend
+    die Landestellen für die nächsten drei Halbierungen an (wie bei den
+    Programmschritten: ohne Anmeldung Stille). Gegenprobe ohne die Anmeldung:
+    die Audio-Tests scheitern.
+  - **Rundungsfall in `adjustedPositionInsideAdjustedLoop()` behoben**
+    (Upstream-Funktion). Steht das Deck eine *ganze* Zahl neuer Loop-Längen
+    vor dem neuen Anfang — der Normalfall direkt nach dem Setzen eines
+    Loops: es steht auf dessen Anfang —, hing das Ergebnis davon ab, in
+    welche Richtung die Division rundet. Lag sie ein Haar über der ganzen
+    Zahl, machte `ceil()` einen Schritt zu viel, und das Deck landete auf
+    oder knapp vor dem Loop-**Ende** (bei 133 BPM reproduzierbar; im
+    Debug-Build schlug stattdessen das Assert „SHOULDN'T HAPPEN" an, auch im
+    Upstream-Test `LoopResizeUsingAnchor`, sobald die Funktion pro Callback
+    für die Lese-Anmeldung lief). Jetzt gilt innerhalb von 0,01 Frames einer
+    ganzen Zahl: Das Deck gehört auf den neuen Anfang. Test
+    `ADeckOnTheStartOfTheLoopLandsOnTheNewStartAtAnyTempo`.
+  - **Mit Keylock schwankt der Pegel an der Schnittstelle** für ein paar
+    tausend Samples um 10–15 %. Das ist der Stretcher am Phasensprung der
+    Testspur und beim eingebauten Kürzen von hinten genauso groß (gemessen
+    1,11/0,90 des Pegels davor, von vorne 0,87/1,16). Ein Pegelkriterium
+    kann eine Cache-Lücke deshalb nicht sicher von dieser Schwankung
+    trennen; die Tests fragen stattdessen die Engine, ob sie Stille für
+    nicht gelesenes Audio spielen musste (`EngineBuffer::cacheMissTotal()`,
+    Zähler in `ReadAheadManager`, nur für Tests).
+  - **Tests:** `src/test/loopfrontcut_test.cpp`, auf der echten Engine mit
+    der Sägezahn-Spur. Das Gerüst dafür (`SawtoothEngineTest`) liegt seit
+    diesem Tag in `src/test/sawtoothenginetest.h` und wird mit den
+    Programmschritt-Tests geteilt.
+  - **Controller:** Die Belegung steht in Raiks Mapping-Repo
+    (`~/mixxx-controllers`, nicht in diesem Repo): Der Loop-Encoder sendet
+    mit Shift auf dem Shift-Kanal (Status 0xB4/0xB5, Nr. 0x0E); dafür gab es
+    bis dahin keinen Eintrag, Shift + Drehen tat nichts. Das Skript prüft
+    per `DJCi500.hasControl()`, ob das laufende Mixxx die Controls kennt,
+    und tut sonst wie bisher nichts.
+- **Von Section zu Section springen (2026-12-12):** Controls `phrase_next` und
+  `phrase_previous` (`PhraseControl`), derselbe Seek wie `phrase_goto`. Am
+  Inpulse 500: Shift + Loop-Encoder drehen, solange **kein** Loop aktiv ist.
+  „Zurück" geht an den Anfang der Phrase, in der das Deck ist; steht es genau
+  darauf, zur Phrase davor. **Schritte kurz hintereinander (1,5 s) zählen ab
+  der Phrase, zu der der letzte ging**, nicht ab der Abspielstelle: Mehrere
+  Rasten des Encoders kommen an, bevor die Engine den ersten Sprung
+  ausgeführt hat, und ein spielendes Deck ist nach dem Sprung schon wieder
+  ein Stück weiter — „zurück, zurück" landete sonst zweimal auf demselben
+  Anfang.
 - **Pre-Align:** Control `phrase_prealign` pro Deck (`PhraseControl`), Vorbild
   djays gleichnamige Funktion. Man setzt es auf eine Engine-Sample-Position
   innerhalb einer Phrase; das Deck springt dann so, dass diese Phrase in dem
   Moment beginnt, in dem auf dem anderen Deck die Phrase wechselt (Ende der
-  laufenden oder Anfang der nächsten). In der Oberfläche: **Strg + Klick auf
-  einen Block im Phrasen-Streifen**. Bis 2026-12-10 ging das auch in der
-  scrollenden Waveform und in der Mini-Waveform; Raik wollte es nur noch im
-  Streifen haben, die beiden Stellen sind entfernt.
+  laufenden oder Anfang der nächsten). **Die Oberfläche benutzt seit
+  2026-12-12 die allgemeinere Form `phrase_align`** (nächster Punkt);
+  `phrase_prealign` gibt es als Control weiter, es hängt an keinem Knopf
+  mehr. Alles Folgende zur Rechnung gilt für beide, sie teilen sich
+  `PhraseControl::alignTo()`.
   - Gemessen wird **in Zeit**, nicht in Beats: Das andere Deck braucht bei
     seinem aktuellen Tempo eine bestimmte Zahl Sekunden bis zum Wechsel, und
     dieses Deck steht danach so viele Sekunden vor seiner Phrase, bei seinem
@@ -420,6 +504,39 @@ Phrase hat ihren eigenen Anfang und ihre eigene Länge, es gibt kein Raster.
     vor dem Track-Anfang und läuft von dort hinein. Hat das andere Deck keinen
     Wechsel mehr vor sich (keine Phrasen, oder hinter der letzten), passiert
     nichts.
+- **Align zwischen zwei gewählten Phrasen (2026-12-12):** Raiks Umbau des
+  Pre-Align. **Strg + Klick auf einen Block im Streifen, dann Strg + Klick
+  auf einen Block eines anderen Decks:** Das Deck des zweiten Klicks wird
+  sofort so gesetzt, dass seine Phrase in dem Moment beginnt, in dem die
+  zuerst geklickte endet. Vorher nahm Pre-Align immer den *nächsten*
+  Phrasenwechsel des Decks, dem Sync folgen würde; jetzt wählt man beide
+  Enden. Kein Sync, Rechnung in Zeit, exakter Seek — wie oben.
+  - **Controls** auf dem Deck, das bewegt wird: erst `phrase_align_deck`
+    (Nummer des anderen Decks, ab 1) und `phrase_align_end` (dessen Position
+    in Engine-Samples), dann `phrase_align` auf die eigene Zielposition; das
+    letzte löst aus. Drei Controls, weil ein Control nur eine Zahl trägt.
+  - **Start:** Spielt das zuerst geklickte Deck und das zweite nicht,
+    startet das zweite mit (wie bisher). Stehen beide, wird nur gesetzt.
+  - **Ist das erste Deck schon hinter dem Ende seiner Phrase, passiert
+    nichts.** Ein zweiter Klick auf dasselbe Deck wählt neu.
+  - **Programmschritte, die unterwegs feuern würden, werden gelöscht**
+    (`PhraseProgramSteps::removeForAlign()`), sonst landen die Decks nicht
+    wie ausgerichtet: jeder Schritt, dessen Auslöser auf einem der beiden
+    Decks zwischen dessen Position und dem Übergang liegt. Ein Auslöser
+    **genau auf dem Übergang** geht nur, wenn sein Ziel auf dem Deck des
+    zweiten Klicks liegt — das soll jetzt seine Phrase spielen. Raik hat das
+    für das Ende der zuerst geklickten Phrase so festgelegt; für das Ende
+    der Phrase direkt *vor* der zweiten (dieselbe Stelle, vom anderen Deck
+    aus gesehen) habe ich dieselbe Regel genommen. Ein Schritt, der an
+    dieser Stelle ein anderes Deck woandershin schickt, bleibt.
+    Die Positionen dafür nimmt die Oberfläche aus dem letzten Callback
+    (`PhraseAlignmentSnapshot`), also auf einen Puffer genau; die
+    Ausrichtung selbst rechnet die Engine.
+  - **Anzeige:** Solange Strg gehalten wird, leuchtet der Block unter dem
+    Zeiger wie bei Shift. Der zuerst gewählte Block blinkt am rechten Ende
+    (weiße Kante). Strg loslassen verwirft die Wahl. Nach dem Ausrichten
+    leuchtet die Phrase von selbst mit glühendem Rand, weil ihr Ende jetzt
+    auf einen Anfang fällt.
 - **Phrasen-Snap (2026-12-08):** dritter globaler Schalter **SNAP**
   (`[Skin],snap_phrases`, wird gespeichert). Solange er an ist, zieht das
   Bewegen eines **spielenden** Decks den Anfang einer seiner Phrasen auf das
@@ -487,9 +604,10 @@ Phrase hat ihren eigenen Anfang und ihre eigene Länge, es gibt kein Raster.
     Beat gebaut — gemeint war eine feste Skala in echter Abspielzeit
     („nach Beats ergibt ja keinen Sinn", 2026-12-10).
   - **Die Maus im Streifen** (alles in `WPhraseTimeline`):
-    Klick = Sprung an den Phrasenanfang; Ziehen = Deck bewegen; Strg + Klick =
-    Pre-Align; Shift + Klick = Programmschritt anlegen; Rechtsklick = einen
-    Schritt löschen, Shift + Rechtsklick = alle. Einzelheiten folgen.
+    Klick = Sprung an den Phrasenanfang; Ziehen = Deck bewegen; Strg + Klick
+    auf zwei Blöcke = Align (oben); Shift + Klick auf zwei Blöcke =
+    Programmschritt anlegen; Rechtsklick = einen Schritt löschen, Shift +
+    Rechtsklick = alle. Einzelheiten folgen.
   - **Ziehen bewegt das Deck** (2026-12-10): Mit gedrückter Taste seitwärts
     gezogen folgt das Deck der Zeile dem Zeiger — die Blöcke bleiben unter der
     Maus. Ob ein Druck Klick oder Zug wird, entscheidet sich erst bei 4 px
@@ -523,8 +641,8 @@ Phrase hat ihren eigenen Anfang und ihre eigene Länge, es gibt kein Raster.
     (`PhraseControl::slotGoto`). Das ist bewusst derselbe Seek wie bei einem
     Hotcue-Sprung (`CueControl::hotcueGoto` → `seekAbs`): Er gilt für
     spielende und stehende Decks, und mit Quantize hält Mixxx dabei wie immer
-    die Beat-Phase. `phrase_goto` und `phrase_prealign` nehmen jede endliche
-    Position an, auch negative — eine Phrase darf vor dem Track-Anfang
+    die Beat-Phase. `phrase_goto`, `phrase_prealign` und `phrase_align`
+    nehmen jede endliche Position an, auch negative — eine Phrase darf vor dem Track-Anfang
     beginnen. Kein eigener Mauszeiger über den Blöcken (eine Hand wollte Raik
     dort nicht).
   - **Höhe und Breite sind Einstellungen** und werden im Betrieb übernommen;
@@ -669,7 +787,7 @@ Phrase hat ihren eigenen Anfang und ihre eigene Länge, es gibt kein Raster.
     zusätzlich selbst). Sie hält Tracks nur schwach und gehört dem
     Application-Objekt, damit beim Beenden nichts an Tracks hängen bleibt.
   - **Tests:** `src/test/phraseprogram_test.cpp` (Engine, 27 Fälle),
-    `src/test/phraseprogramsteps_test.cpp` (GUI-Seite, 10 Fälle). Die
+    `src/test/phraseprogramsteps_test.cpp` (GUI-Seite, 12 Fälle). Die
     Engine-Tests laufen auf der **echten Engine mit echter Datei**
     (`BaseSignalPathTest`), nicht auf der gemockten: Die gemockte liest kein
     Audio, kennt also weder Loop-Umbruch noch nahtlosen Sprung noch Cache.
@@ -756,6 +874,7 @@ Phrase hat ihren eigenen Anfang und ihre eigene Länge, es gibt kein Raster.
   `src/engine/controls/phrasecontrol.{h,cpp}`, `src/test/phrasecontrol_test.cpp`,
   `src/engine/phraseprogram.{h,cpp}`, `src/waveform/phraseprogramsteps.{h,cpp}`,
   `src/test/phraseprogram_test.cpp`, `src/test/phraseprogramsteps_test.cpp`,
+  `src/test/loopfrontcut_test.cpp`, `src/test/sawtoothenginetest.h`,
   `src/waveform/phrasealignmentsnapshot.{h,cpp}`, `src/widget/wphrasetimeline.{h,cpp}`,
   `src/waveform/phrasesettings.h`, `src/preferences/dialog/dlgprefphrases.{h,cpp}`,
   `res/images/preferences/{dark,light}/ic_preferences_phrases.svg`,
@@ -766,7 +885,7 @@ Phrase hat ihren eigenen Anfang und ihre eigene Länge, es gibt kein Raster.
   `src/library/trackcollection.{h,cpp}`,
   `src/library/scanner/libraryscanner.{h,cpp}`, `src/skin/skincontrols.{h,cpp}`,
   `src/engine/controls/loopingcontrol.{h,cpp}`, `src/engine/enginebuffer.{h,cpp}`,
-  `src/engine/enginemixer.cpp`, `src/engine/readaheadmanager.cpp`,
+  `src/engine/enginemixer.cpp`, `src/engine/readaheadmanager.{h,cpp}`,
   `src/skin/legacy/legacyskinparser.{h,cpp}`, `res/skins/LateNight/skin.xml`,
   `src/preferences/dialog/dlgpreferences.cpp`, `res/mixxx.qrc`,
   `src/test/looping_control_test.cpp`,
@@ -899,6 +1018,14 @@ ninja -j6 mixxx-test && ./mixxx-test    # -j6: volle Parallelität → OOM
   `ControllerScriptEngineLegacyTimerTest.beginTimer_singleShotTimer*`, die
   einzeln bestehen. Beides ist Upstream-Verhalten und hat nichts mit dem Fork
   zu tun. `ctest` startet jeden Test in einem eigenen Prozess und umgeht das.
+  **Exit 130 heißt immer: ein `DEBUG_ASSERT` hat angeschlagen** (er beendet
+  den Prozess per SIGINT), nicht „jemand hat abgebrochen". Die Shell, die
+  `./mixxx-test` gestartet hat, bricht dabei den Rest ihrer Befehlskette mit
+  ab — eine angehängte Auswertung (`…; grep …`) läuft nicht mehr und es sieht
+  aus, als sei der Lauf von außen unterbrochen worden. Deshalb in eine
+  Subshell mit Ausgabe in eine Datei: `(./mixxx-test … > log 2>&1; echo
+  "exit $?" >> log)`, danach im Log nach `DEBUG ASSERT` suchen (2026-12-12:
+  zweimal darauf hereingefallen).
 
 **GUI-Smoke-Test, ohne Raiks laufende Session zu stören.** Raik hat oft sein
 produktives Mixxx offen (Inpulse, JACK). Eine zweite Instanz auf seinem Desktop
