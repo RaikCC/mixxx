@@ -1554,6 +1554,7 @@ add_library(
   src/sources/soundsourcesndfile.cpp
   src/track/albuminfo.cpp
   src/track/beatfactory.cpp
+  src/track/beatfollow.cpp
   src/track/beats.cpp
   src/track/beatutils.cpp
   src/track/bpm.cpp
@@ -2817,6 +2818,7 @@ if(BUILD_TESTING)
     src/test/taglibtest.cpp
     src/test/trackdao_test.cpp
     src/test/phrase_test.cpp
+    src/test/beatfollow_test.cpp
     src/test/loopfrontcut_test.cpp
     src/test/phrasecontrol_test.cpp
     src/test/phraseprogram_test.cpp

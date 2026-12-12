@@ -243,6 +243,79 @@ Range resizeEnd(const QList<PhrasePointer>& phrases,
         audio::FramePos trackEnd,
         audio::FrameDiff_t minLengthFrames);
 
+// --- With a beatgrid: every edge on a beat ---
+//
+// As soon as a track has a beatgrid, the edges of its phrases lie on beats,
+// always, whether quantize is on or not: a phrase is a whole number of beats
+// long. The functions below are what the editor uses then; the ones above
+// are for tracks without beats, where there is nothing to count.
+//
+// Every limit is applied in whole beats. A phrase that does not fit in
+// front of the next phrase or the end of the track ends on the last beat
+// that does - it is never cut off between two beats, which is how phrases
+// of 30.9 beats came about. Behind the last phrase of a track there may
+// thus remain less than a beat of audio without a phrase.
+//
+// "Beats" are the beats of the track's own grid, whatever kind it is; with a
+// tempo that changes within the track a beat is not always the same number
+// of frames long, but a phrase is still a whole number of them.
+//
+// A phrase whose other edge is not on a beat (from before this existed, or
+// after the grid was replaced) keeps that edge until it is edited or the
+// grid changes, see snapAllToBeats().
+
+/// The number of beats between the beats closest to the two ends of the
+/// range, at least 1.
+int wholeBeats(const BeatsPointer& pBeats, const Range& range);
+
+/// A new phrase near `position`: it starts on the beat closest to it and is
+/// `beats` beats long, or as many as fit in front of the next phrase and the
+/// end of the track. Invalid if `position` lies inside a phrase or not even
+/// one beat fits.
+Range placeNewOnBeats(const QList<PhrasePointer>& phrases,
+        const BeatsPointer& pBeats,
+        audio::FramePos position,
+        int beats,
+        audio::FramePos trackEnd);
+
+/// Moves `phrase` so that it starts on the beat closest to `desiredStart`,
+/// keeping its number of beats. Stops at its neighbours and at the ends like
+/// move().
+Range moveOnBeats(const QList<PhrasePointer>& phrases,
+        const BeatsPointer& pBeats,
+        const Phrase& phrase,
+        audio::FramePos desiredStart,
+        audio::FramePos trackEnd);
+
+/// Moves the start of `phrase` to the beat closest to `desiredStart`. At
+/// least one beat is kept.
+Range resizeStartOnBeats(const QList<PhrasePointer>& phrases,
+        const BeatsPointer& pBeats,
+        const Phrase& phrase,
+        audio::FramePos desiredStart,
+        audio::FramePos trackEnd);
+
+/// Moves the end of `phrase` to the beat closest to `desiredEnd`. At least
+/// one beat is kept.
+Range resizeEndOnBeats(const QList<PhrasePointer>& phrases,
+        const BeatsPointer& pBeats,
+        const Phrase& phrase,
+        audio::FramePos desiredEnd,
+        audio::FramePos trackEnd);
+
+/// The ranges the phrases have to have for all their edges to lie on beats
+/// of `pBeats`: every edge goes to the closest beat. Used when the beatgrid
+/// of a track changes - the phrases follow it, a phrase of 32 beats stays a
+/// phrase of 32 beats on the corrected grid. Returns one range per phrase,
+/// in the order of `phrases`.
+///
+/// An end that would land behind the end of the track takes the beat in
+/// front of it. A phrase that would end up without length keeps the range it
+/// has.
+QList<Range> snapAllToBeats(const QList<PhrasePointer>& phrases,
+        const BeatsPointer& pBeats,
+        audio::FramePos trackEnd);
+
 } // namespace PhraseLayout
 
 /// Pre-align: where a deck has to be right now so that it reaches `ownTarget`

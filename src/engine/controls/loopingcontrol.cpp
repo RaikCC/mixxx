@@ -10,6 +10,7 @@
 #include "engine/enginebuffer.h"
 #include "moc_loopingcontrol.cpp"
 #include "preferences/usersettings.h"
+#include "track/beatfollow.h"
 #include "track/phrase.h"
 #include "track/track.h"
 #include "util/compatibility/qatomic.h"
@@ -1384,6 +1385,30 @@ void LoopingControl::trackLoaded(TrackPointer pNewTrack) {
 
 void LoopingControl::trackBeatsUpdated(mixxx::BeatsPointer pBeats) {
     clearActiveBeatLoop();
+    // The loop follows a beatgrid that is corrected, like the markers of the
+    // track do (track/beatfollow.h): if both its ends sat on beats, they
+    // stay on those beats. The track moves the cue that stores this loop by
+    // the same rule; without this the two would disagree, and the next
+    // change of the loop would write the place on the old grid back into a
+    // loop saved on a hotcue.
+    if (pBeats && m_pBeats && m_trueTrackBeats && pBeats != m_pBeats) {
+        LoopInfo loopInfo = m_loopInfo.getValue();
+        if (mixxx::BeatFollow::followBoth(m_pBeats,
+                    pBeats,
+                    &loopInfo.startPosition,
+                    &loopInfo.endPosition)) {
+            const LoopInfo oldLoopInfo = m_loopInfo.getValue();
+            if (loopInfo.startPosition != oldLoopInfo.startPosition ||
+                    loopInfo.endPosition != oldLoopInfo.endPosition) {
+                // A deck that the loop has moved away from is taken along.
+                loopInfo.seekMode = LoopSeekMode::MovedOut;
+                m_loopInfo.setValue(loopInfo);
+                m_pCOLoopStartPosition->set(loopInfo.startPosition.toEngineSamplePos());
+                m_pCOLoopEndPosition->set(loopInfo.endPosition.toEngineSamplePos());
+                emit loopUpdated(loopInfo.startPosition, loopInfo.endPosition);
+            }
+        }
+    }
     if (pBeats) {
         m_pBeats = pBeats;
         m_trueTrackBeats = true;

@@ -3,6 +3,8 @@
 #include <gtest/gtest.h>
 
 #include <QSet>
+#include <QVector>
+#include <cmath>
 
 #include "track/beats.h"
 #include "track/bpm.h"
@@ -436,4 +438,281 @@ TEST(PhraseTest, typeForNewPhraseFollowsTheLastTypeExceptAfterADrop) {
     // ... except after a drop, which is followed by a groove.
     EXPECT_EQ(mixxx::PhraseType::Groove,
             mixxx::phraseTypeForNewPhrase(mixxx::PhraseType::Drop));
+}
+
+// --- With a beatgrid: every edge on a beat ---
+
+namespace {
+
+/// 133 BPM with the first beat off zero: a beat is 19894.7368... frames, and
+/// the end of the track (as nearly always) is not on a beat.
+constexpr double kFirstBeat133 = 11074.0;
+constexpr double kBeat133 = 44100.0 * 60.0 / 133.0;
+/// 500.4 beats behind the first one.
+const FramePos kTrackEnd133 = FramePos(kFirstBeat133 + 500.4 * kBeat133);
+
+mixxx::BeatsPointer makeBeats133() {
+    return mixxx::Beats::fromConstTempo(
+            kSampleRate, FramePos(kFirstBeat133), mixxx::Bpm(133.0));
+}
+
+FramePos beat133(int n) {
+    return makeBeats133()->findNBeatsFromPosition(FramePos(kFirstBeat133), n);
+}
+
+PhrasePointer makePhrase133(int startBeat, int endBeat) {
+    return PhrasePointer(new Phrase(mixxx::PhraseType::Drop,
+            beat133(startBeat),
+            beat133(endBeat)));
+}
+
+/// How far `position` is from the closest beat, in frames.
+double offBeat(const mixxx::BeatsPointer& pBeats, FramePos position) {
+    return std::abs(pBeats->findClosestBeat(position) - position);
+}
+
+/// A grid whose tempo changes: 64 beats at 120 BPM (22050 frames each) from
+/// frame 4410 on, then 140 BPM (18900 frames each).
+mixxx::BeatsPointer makeBeatsWithTempoChange() {
+    QVector<FramePos> positions;
+    double position = 4410;
+    for (int i = 0; i < 64; ++i) {
+        positions.append(FramePos(position));
+        position += 22050;
+    }
+    for (int i = 0; i < 65; ++i) {
+        positions.append(FramePos(position));
+        position += 18900;
+    }
+    return mixxx::Beats::fromBeatPositions(kSampleRate, positions);
+}
+
+/// Beat `n` of that grid.
+FramePos tempoChangeBeat(int n) {
+    return FramePos(n <= 64 ? 4410.0 + n * 22050.0
+                            : 4410.0 + 64 * 22050.0 + (n - 64) * 18900.0);
+}
+
+} // namespace
+
+TEST(PhraseOnBeatsTest, ANewPhraseStartsOnTheClosestBeatAndIs32BeatsLong) {
+    const auto pBeats = makeBeats133();
+    // Clicked a third of a beat behind beat 64, quantize or not.
+    const auto range = PhraseLayout::placeNewOnBeats(
+            {}, pBeats, beat133(64) + 0.33 * kBeat133, 32, kTrackEnd133);
+    ASSERT_TRUE(range.isValid());
+    EXPECT_NEAR(beat133(64).value(), range.start.value(), 1e-6);
+    EXPECT_NEAR(beat133(96).value(), range.end.value(), 1e-6);
+    EXPECT_EQ(32, PhraseLayout::wholeBeats(pBeats, range));
+}
+
+TEST(PhraseOnBeatsTest, ANewPhraseAtTheTrackEndEndsOnTheLastBeatThatFits) {
+    const auto pBeats = makeBeats133();
+    // 20.4 beats of track are left behind beat 480.
+    const auto range = PhraseLayout::placeNewOnBeats(
+            {}, pBeats, beat133(480) + 100, 32, kTrackEnd133);
+    ASSERT_TRUE(range.isValid());
+    EXPECT_NEAR(beat133(480).value(), range.start.value(), 1e-6);
+    // Not cut off at the end of the track, 20.4 beats long, but 20.
+    EXPECT_NEAR(beat133(500).value(), range.end.value(), 1e-6);
+    EXPECT_LE(range.end, kTrackEnd133);
+    // Behind that phrase, in the 0.4 beats that are left of the track,
+    // there is no room for another one.
+    const QList<PhrasePointer> phrases{makePhrase133(480, 500)};
+    EXPECT_FALSE(PhraseLayout::placeNewOnBeats(
+            phrases, pBeats, beat133(500) + 100, 32, kTrackEnd133)
+                         .isValid());
+}
+
+TEST(PhraseOnBeatsTest, ANewPhraseStopsAtTheNextPhraseAndFillsAGapFromItsFirstBeat) {
+    const auto pBeats = makeBeats133();
+    const QList<PhrasePointer> phrases{makePhrase133(0, 32), makePhrase133(48, 80)};
+    // In the gap of 16 beats, clicked closest to beat 32 (the end of the
+    // first phrase): starts there, ends at the next phrase.
+    auto range = PhraseLayout::placeNewOnBeats(
+            phrases, pBeats, beat133(32) + 0.2 * kBeat133, 32, kTrackEnd133);
+    ASSERT_TRUE(range.isValid());
+    EXPECT_NEAR(beat133(32).value(), range.start.value(), 1e-6);
+    EXPECT_NEAR(beat133(48).value(), range.end.value(), 1e-6);
+    // Clicked in the last beat of the gap, closest to the start of the next
+    // phrase: the phrase takes that last beat.
+    range = PhraseLayout::placeNewOnBeats(
+            phrases, pBeats, beat133(48) - 0.2 * kBeat133, 32, kTrackEnd133);
+    ASSERT_TRUE(range.isValid());
+    EXPECT_NEAR(beat133(47).value(), range.start.value(), 1e-6);
+    EXPECT_NEAR(beat133(48).value(), range.end.value(), 1e-6);
+    // Inside a phrase: nothing.
+    EXPECT_FALSE(PhraseLayout::placeNewOnBeats(
+            phrases, pBeats, beat133(60), 32, kTrackEnd133)
+                         .isValid());
+}
+
+TEST(PhraseOnBeatsTest, NeighboursThatAreOffTheBeatsLimitInWholeBeats) {
+    const auto pBeats = makeBeats133();
+    // Phrases from before the grid was corrected: 368 frames beside it.
+    const PhrasePointer pBefore(new Phrase(
+            mixxx::PhraseType::Drop, beat133(0) + 368, beat133(32) + 368));
+    const PhrasePointer pBehind(new Phrase(
+            mixxx::PhraseType::Drop, beat133(64) + 368, beat133(96) + 368));
+    const auto range = PhraseLayout::placeNewOnBeats(
+            {pBefore, pBehind}, pBeats, beat133(40), 32, kTrackEnd133);
+    ASSERT_TRUE(range.isValid());
+    // It does not start on the off-beat end of its neighbour but on the
+    // first beat behind it.
+    EXPECT_NEAR(beat133(40).value(), range.start.value(), 1e-6);
+    EXPECT_NEAR(beat133(64).value(), range.end.value(), 1e-6);
+    EXPECT_LT(offBeat(pBeats, range.start), 1e-6);
+    EXPECT_LT(offBeat(pBeats, range.end), 1e-6);
+}
+
+TEST(PhraseOnBeatsTest, MovingKeepsTheNumberOfBeatsAndStopsOnBeats) {
+    const auto pBeats = makeBeats133();
+    const QList<PhrasePointer> phrases{
+            makePhrase133(0, 32), makePhrase133(48, 80), makePhrase133(100, 132)};
+    const Phrase& middle = *phrases.at(1);
+    // Anywhere between two beats goes to the closest one.
+    auto range = PhraseLayout::moveOnBeats(
+            phrases, pBeats, middle, beat133(40) + 0.4 * kBeat133, kTrackEnd133);
+    EXPECT_NEAR(beat133(40).value(), range.start.value(), 1e-6);
+    EXPECT_NEAR(beat133(72).value(), range.end.value(), 1e-6);
+    // Stops at the neighbours.
+    range = PhraseLayout::moveOnBeats(phrases, pBeats, middle, beat133(10), kTrackEnd133);
+    EXPECT_NEAR(beat133(32).value(), range.start.value(), 1e-6);
+    range = PhraseLayout::moveOnBeats(phrases, pBeats, middle, beat133(200), kTrackEnd133);
+    EXPECT_NEAR(beat133(100).value(), range.end.value(), 1e-6);
+    EXPECT_EQ(32, PhraseLayout::wholeBeats(pBeats, range));
+    // The last phrase stops with its end on the last beat of the track.
+    range = PhraseLayout::moveOnBeats(
+            phrases, pBeats, *phrases.at(2), beat133(490), kTrackEnd133);
+    EXPECT_NEAR(beat133(500).value(), range.end.value(), 1e-6);
+    EXPECT_NEAR(beat133(468).value(), range.start.value(), 1e-6);
+}
+
+TEST(PhraseOnBeatsTest, MovingAPhraseOfOddLengthMakesItWholeBeats) {
+    // What came about on "Nogge - Be Gone": cut off at the end of the track,
+    // 30.9 beats. Moved, it becomes 31 beats on the beats.
+    const auto pBeats = makeBeats133();
+    const PhrasePointer pOdd(new Phrase(mixxx::PhraseType::Trim,
+            beat133(100),
+            beat133(100) + 30.9 * kBeat133));
+    const auto range = PhraseLayout::moveOnBeats(
+            {pOdd}, pBeats, *pOdd, beat133(200) + 300, kTrackEnd133);
+    EXPECT_NEAR(beat133(200).value(), range.start.value(), 1e-6);
+    EXPECT_NEAR(beat133(231).value(), range.end.value(), 1e-6);
+}
+
+TEST(PhraseOnBeatsTest, ResizingPutsTheEdgeOnABeatAndKeepsOneBeat) {
+    const auto pBeats = makeBeats133();
+    const QList<PhrasePointer> phrases{
+            makePhrase133(0, 32), makePhrase133(48, 80), makePhrase133(100, 132)};
+    const Phrase& middle = *phrases.at(1);
+
+    auto range = PhraseLayout::resizeEndOnBeats(
+            phrases, pBeats, middle, beat133(90) - 0.3 * kBeat133, kTrackEnd133);
+    EXPECT_NEAR(beat133(48).value(), range.start.value(), 1e-6);
+    EXPECT_NEAR(beat133(90).value(), range.end.value(), 1e-6);
+    // Stops at the next phrase, keeps at least one beat.
+    range = PhraseLayout::resizeEndOnBeats(
+            phrases, pBeats, middle, beat133(120), kTrackEnd133);
+    EXPECT_NEAR(beat133(100).value(), range.end.value(), 1e-6);
+    range = PhraseLayout::resizeEndOnBeats(
+            phrases, pBeats, middle, beat133(10), kTrackEnd133);
+    EXPECT_NEAR(beat133(49).value(), range.end.value(), 1e-6);
+
+    range = PhraseLayout::resizeStartOnBeats(
+            phrases, pBeats, middle, beat133(40) + 0.3 * kBeat133, kTrackEnd133);
+    EXPECT_NEAR(beat133(40).value(), range.start.value(), 1e-6);
+    EXPECT_NEAR(beat133(80).value(), range.end.value(), 1e-6);
+    range = PhraseLayout::resizeStartOnBeats(
+            phrases, pBeats, middle, beat133(5), kTrackEnd133);
+    EXPECT_NEAR(beat133(32).value(), range.start.value(), 1e-6);
+    range = PhraseLayout::resizeStartOnBeats(
+            phrases, pBeats, middle, beat133(95), kTrackEnd133);
+    EXPECT_NEAR(beat133(79).value(), range.start.value(), 1e-6);
+
+    // The end of the last phrase stops on the last beat of the track.
+    range = PhraseLayout::resizeEndOnBeats(
+            phrases, pBeats, *phrases.at(2), beat133(900), kTrackEnd133);
+    EXPECT_NEAR(beat133(500).value(), range.end.value(), 1e-6);
+}
+
+TEST(PhraseOnBeatsTest, APhraseMayStillStartInFrontOfTheTrack) {
+    const auto pBeats = makeBeats133();
+    const auto range = PhraseLayout::placeNewOnBeats(
+            {}, pBeats, beat133(-8) + 200, 32, kTrackEnd133);
+    ASSERT_TRUE(range.isValid());
+    EXPECT_NEAR(beat133(-8).value(), range.start.value(), 1e-6);
+    EXPECT_NEAR(beat133(24).value(), range.end.value(), 1e-6);
+}
+
+// With a tempo that changes inside the track a beat is not always the same
+// number of frames. A phrase is a number of beats all the same.
+TEST(PhraseOnBeatsTest, WithAChangingTempoAPhraseIsStillAWholeNumberOfBeats) {
+    const auto pBeats = makeBeatsWithTempoChange();
+    ASSERT_TRUE(pBeats);
+    ASSERT_FALSE(pBeats->hasConstantTempo());
+    const FramePos trackEnd = tempoChangeBeat(200) + 5000;
+
+    // 32 beats from beat 48 on: 16 slow ones and 16 fast ones.
+    const auto range = PhraseLayout::placeNewOnBeats(
+            {}, pBeats, tempoChangeBeat(48) + 3000, 32, trackEnd);
+    ASSERT_TRUE(range.isValid());
+    EXPECT_NEAR(tempoChangeBeat(48).value(), range.start.value(), 1e-6);
+    EXPECT_NEAR(tempoChangeBeat(80).value(), range.end.value(), 1e-6);
+    EXPECT_EQ(32, PhraseLayout::wholeBeats(pBeats, range));
+
+    // Moved into the fast part it is shorter in frames, but still 32 beats.
+    const PhrasePointer pPhrase(new Phrase(mixxx::PhraseType::Drop, range.start, range.end));
+    const auto moved = PhraseLayout::moveOnBeats(
+            {pPhrase}, pBeats, *pPhrase, tempoChangeBeat(100) + 2000, trackEnd);
+    EXPECT_NEAR(tempoChangeBeat(100).value(), moved.start.value(), 1e-6);
+    EXPECT_NEAR(tempoChangeBeat(132).value(), moved.end.value(), 1e-6);
+    EXPECT_LT(moved.end - moved.start, range.end - range.start);
+    EXPECT_EQ(32, PhraseLayout::wholeBeats(pBeats, moved));
+
+    // Resizing counts in the beats that are there.
+    const auto resized = PhraseLayout::resizeEndOnBeats(
+            {pPhrase}, pBeats, *pPhrase, tempoChangeBeat(70) + 9000, trackEnd);
+    EXPECT_NEAR(tempoChangeBeat(70).value(), resized.end.value(), 1e-6);
+    EXPECT_EQ(22, PhraseLayout::wholeBeats(pBeats, resized));
+}
+
+TEST(PhraseOnBeatsTest, SnapAllPutsEveryEdgeOnTheClosestBeat) {
+    const auto pBeats = makeBeats133();
+    // 27 phrases 368 frames beside the grid, as on "Nero".
+    const QList<PhrasePointer> phrases{
+            PhrasePointer(new Phrase(mixxx::PhraseType::Intro,
+                    beat133(0) + 368,
+                    beat133(32) + 368)),
+            PhrasePointer(new Phrase(mixxx::PhraseType::Drop,
+                    beat133(32) + 368,
+                    beat133(64) + 368)),
+            // Cut off at the end of the track, 20.4 beats.
+            PhrasePointer(new Phrase(mixxx::PhraseType::Trim,
+                    beat133(480) + 368,
+                    kTrackEnd133)),
+    };
+    const auto ranges = PhraseLayout::snapAllToBeats(phrases, pBeats, kTrackEnd133);
+    ASSERT_EQ(3, ranges.size());
+    EXPECT_NEAR(beat133(0).value(), ranges.at(0).start.value(), 1e-6);
+    EXPECT_NEAR(beat133(32).value(), ranges.at(0).end.value(), 1e-6);
+    // Phrases that touched still touch.
+    EXPECT_EQ(ranges.at(0).end, ranges.at(1).start);
+    EXPECT_NEAR(beat133(64).value(), ranges.at(1).end.value(), 1e-6);
+    // The end stays inside the track: beat 500, not beat 501 (if that were
+    // the closest) and not the end of the track.
+    EXPECT_NEAR(beat133(480).value(), ranges.at(2).start.value(), 1e-6);
+    EXPECT_NEAR(beat133(500).value(), ranges.at(2).end.value(), 1e-6);
+}
+
+TEST(PhraseOnBeatsTest, SnapAllKeepsAnEndInsideTheTrack) {
+    const auto pBeats = makeBeats133();
+    // A track that ends at beat 500.7, and a phrase that ends at beat 500.6:
+    // the closest beat would be 501, which lies behind the end of the track.
+    const FramePos trackEnd = beat133(500) + 0.7 * kBeat133;
+    const FramePos end = beat133(500) + 0.6 * kBeat133;
+    const QList<PhrasePointer> phrases{
+            PhrasePointer(new Phrase(mixxx::PhraseType::Trim, beat133(480), end))};
+    const auto ranges = PhraseLayout::snapAllToBeats(phrases, pBeats, trackEnd);
+    EXPECT_NEAR(beat133(500).value(), ranges.at(0).end.value(), 1e-6);
 }

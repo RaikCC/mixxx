@@ -788,27 +788,37 @@ void WWaveformViewer::createPhraseAt(const QPoint& widgetPos) {
     if (!pTrack) {
         return;
     }
-    // With quantize on, snapped to the closest beat. Not clamped to the start
-    // of the track: a phrase may begin in front of it (the beatgrid continues
-    // there), PhraseLayout sets the limit.
-    const mixxx::audio::FramePos start =
-            quantizedFramePos(rawFramePosFromMouse(widgetPos));
-    if (!start.isValid()) {
+    // Not clamped to the start of the track: a phrase may begin in front of
+    // it (the beatgrid continues there), PhraseLayout sets the limit.
+    const mixxx::audio::FramePos clicked = rawFramePosFromMouse(widgetPos);
+    if (!clicked.isValid()) {
         return;
     }
     const auto trackEnd = mixxx::audio::FramePos::fromEngineSamplePos(
             m_waveformWidget->getTrackSamples());
-    // Without a beatgrid "32 beats" has no meaning; 16 s is 32 beats at 120 BPM.
-    const mixxx::audio::FramePos desiredEnd = mixxx::phraseDefaultEnd(
-            pTrack->getBeats(), start, pTrack->getSampleRate().value() * 16.0);
-
     QList<PhrasePointer> phrases = pTrack->getPhrases();
-    // Shortened if the next phrase or the end of the track is closer than 32
-    // beats; invalid if there is no room at all.
-    const mixxx::PhraseLayout::Range range = mixxx::PhraseLayout::placeNew(
-            phrases, start, desiredEnd, trackEnd, minPhraseLengthFrames(pTrack, start));
+    const mixxx::BeatsPointer pBeats = pTrack->getBeats();
+    mixxx::PhraseLayout::Range range;
+    if (pBeats) {
+        // On the beats, whether quantize is on or not: a phrase is a whole
+        // number of beats long. 32 of them, or as many as fit in front of the
+        // next phrase and the end of the track.
+        range = mixxx::PhraseLayout::placeNewOnBeats(
+                phrases, pBeats, clicked, mixxx::kDefaultPhraseBeats, trackEnd);
+    } else {
+        // Without a beatgrid "32 beats" has no meaning; 16 s is 32 beats at
+        // 120 BPM. Shortened if the next phrase or the end of the track is
+        // closer.
+        const mixxx::audio::FramePos desiredEnd = mixxx::phraseDefaultEnd(
+                pBeats, clicked, pTrack->getSampleRate().value() * 16.0);
+        range = mixxx::PhraseLayout::placeNew(phrases,
+                clicked,
+                desiredEnd,
+                trackEnd,
+                minPhraseLengthFrames(pTrack, clicked));
+    }
     if (!range.isValid()) {
-        return;
+        return; // no room
     }
     // No menu: the phrase gets its type by rule (the type chosen last, a
     // groove after a drop, an intro for the first one after a start) and is
@@ -836,30 +846,44 @@ void WWaveformViewer::dragPressedPhraseTo(const QPoint& widgetPos) {
             m_waveformWidget->getTrackSamples());
     const Phrase& phrase = *m_pPressedPhrase;
 
-    // With quantize on the dragged end (or, when moving, the start) snaps to
-    // the beats. The rules in PhraseLayout then stop it at the neighbouring
-    // phrases, so phrases never overlap.
+    // With a beatgrid the dragged edge (or, when moving, the start) goes to
+    // the closest beat, whether quantize is on or not, and the phrase stops
+    // at its neighbours on a beat as well: it stays a whole number of beats
+    // long. Without a beatgrid it follows the pointer freely.
+    const mixxx::BeatsPointer pBeats = pTrack->getBeats();
     mixxx::PhraseLayout::Range range;
     switch (m_pressedPhraseZone) {
     case PhraseZone::Body:
-        range = mixxx::PhraseLayout::move(phrases,
-                phrase,
-                quantizedFramePos(mousePos - m_phraseGrabOffset),
-                trackEnd);
+        range = pBeats
+                ? mixxx::PhraseLayout::moveOnBeats(phrases,
+                          pBeats,
+                          phrase,
+                          mousePos - m_phraseGrabOffset,
+                          trackEnd)
+                : mixxx::PhraseLayout::move(phrases,
+                          phrase,
+                          mousePos - m_phraseGrabOffset,
+                          trackEnd);
         break;
     case PhraseZone::StartEdge:
-        range = mixxx::PhraseLayout::resizeStart(phrases,
-                phrase,
-                quantizedFramePos(mousePos),
-                trackEnd,
-                minPhraseLengthFrames(pTrack, phrase.getStartPosition()));
+        range = pBeats
+                ? mixxx::PhraseLayout::resizeStartOnBeats(
+                          phrases, pBeats, phrase, mousePos, trackEnd)
+                : mixxx::PhraseLayout::resizeStart(phrases,
+                          phrase,
+                          mousePos,
+                          trackEnd,
+                          minPhraseLengthFrames(pTrack, phrase.getStartPosition()));
         break;
     case PhraseZone::EndEdge:
-        range = mixxx::PhraseLayout::resizeEnd(phrases,
-                phrase,
-                quantizedFramePos(mousePos),
-                trackEnd,
-                minPhraseLengthFrames(pTrack, phrase.getStartPosition()));
+        range = pBeats
+                ? mixxx::PhraseLayout::resizeEndOnBeats(
+                          phrases, pBeats, phrase, mousePos, trackEnd)
+                : mixxx::PhraseLayout::resizeEnd(phrases,
+                          phrase,
+                          mousePos,
+                          trackEnd,
+                          minPhraseLengthFrames(pTrack, phrase.getStartPosition()));
         break;
     default:
         return;

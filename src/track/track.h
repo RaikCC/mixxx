@@ -566,6 +566,13 @@ class Track : public QObject {
     void afterBeatsAndBpmUpdated(QT_RECURSIVE_MUTEX_LOCKER* pLock);
     void emitBeatsAndBpmUpdated();
 
+    /// After the beatgrid was changed: moves the markers that sat on beats of
+    /// the old grid onto the beats of the new one (see track/beatfollow.h)
+    /// and puts the edges of the phrases on beats again (see
+    /// mixxx::PhraseLayout::snapAllToBeats()). Called without the lock held,
+    /// before the change of the beats is announced.
+    void followBeatsChange();
+
     /// Emits a changed signal for each Q_PROPERTY
     void emitChangedSignalsForAllMetadata();
 
@@ -683,6 +690,9 @@ class Track : public QObject {
     mixxx::BeatsPointer m_pBeats;
     QStack<mixxx::BeatsPointer> m_pBeatsUndoStack;
     bool m_undoingBeatsChange;
+    /// The beats the markers of the track still belong to, while the grid
+    /// has been changed and they have not followed yet; null otherwise.
+    mixxx::BeatsPointer m_pBeatsMarkersFollow;
     PerformanceTimer m_beatChangeTimer;
 
     // Visual waveform data

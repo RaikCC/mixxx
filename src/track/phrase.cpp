@@ -284,6 +284,216 @@ Range resizeEnd(const QList<PhrasePointer>& phrases,
     return Range{current.start, end};
 }
 
+namespace {
+
+/// A position this close to a beat counts as lying on it, in frames.
+constexpr double kOnBeatToleranceFrames = 0.5;
+
+/// The beats of a track as a line to count along.
+class BeatLine {
+  public:
+    explicit BeatLine(const BeatsPointer& pBeats)
+            : m_pBeats(pBeats) {
+    }
+
+    bool isValid() const {
+        return static_cast<bool>(m_pBeats);
+    }
+
+    audio::FramePos closest(audio::FramePos position) const {
+        return m_pBeats->findClosestBeat(position);
+    }
+
+    /// The last beat that is not behind `position`.
+    audio::FramePos atOrBefore(audio::FramePos position) const {
+        const audio::FramePos beat = closest(position);
+        if (!beat.isValid() || beat <= position + kOnBeatToleranceFrames) {
+            return beat;
+        }
+        return shifted(beat, -1);
+    }
+
+    /// The first beat that is not in front of `position`.
+    audio::FramePos atOrAfter(audio::FramePos position) const {
+        const audio::FramePos beat = closest(position);
+        if (!beat.isValid() || beat >= position - kOnBeatToleranceFrames) {
+            return beat;
+        }
+        return shifted(beat, 1);
+    }
+
+    /// The beat `beats` beats away from the beat at `beat`.
+    audio::FramePos shifted(audio::FramePos beat, int beats) const {
+        if (!beat.isValid() || beats == 0) {
+            return beat;
+        }
+        // From the middle of the beat: the lookup returns the first beat at
+        // or behind a position, and `beat` itself may be off by a rounding
+        // error.
+        auto it = m_pBeats->iteratorFrom(beat - kOnBeatToleranceFrames);
+        it += beats;
+        return *it;
+    }
+
+    /// How many beats the beat at `to` lies behind the beat at `from`.
+    int between(audio::FramePos from, audio::FramePos to) const {
+        if (!from.isValid() || !to.isValid() || to <= from) {
+            return 0;
+        }
+        const auto itFrom = m_pBeats->iteratorFrom(from - kOnBeatToleranceFrames);
+        const auto itTo = m_pBeats->iteratorFrom(to - kOnBeatToleranceFrames);
+        return itTo - itFrom;
+    }
+
+  private:
+    BeatsPointer m_pBeats;
+};
+
+} // namespace
+
+int wholeBeats(const BeatsPointer& pBeats, const Range& range) {
+    const BeatLine line(pBeats);
+    if (!line.isValid() || !range.isValid()) {
+        return 1;
+    }
+    return std::max(1, line.between(line.closest(range.start), line.closest(range.end)));
+}
+
+Range placeNewOnBeats(const QList<PhrasePointer>& phrases,
+        const BeatsPointer& pBeats,
+        audio::FramePos position,
+        int beats,
+        audio::FramePos trackEnd) {
+    const BeatLine line(pBeats);
+    if (!line.isValid() || !position.isValid() || !trackEnd.isValid() || beats < 1) {
+        return {};
+    }
+    // The gap that was clicked into.
+    audio::FramePos lower = earliestStart(trackEnd);
+    audio::FramePos upper = trackEnd;
+    if (position < lower || position >= upper) {
+        return {};
+    }
+    for (const auto& pPhrase : phrases) {
+        const audio::FramePos start = pPhrase->getStartPosition();
+        const audio::FramePos end = pPhrase->getEndPosition();
+        if (end <= position) {
+            lower = std::max(lower, end);
+        } else if (start > position) {
+            upper = std::min(upper, start);
+        } else {
+            return {}; // inside this phrase
+        }
+    }
+    // The beats that lie in it.
+    const audio::FramePos firstBeat = line.atOrAfter(lower);
+    const audio::FramePos lastBeat = line.atOrBefore(upper);
+    if (!firstBeat.isValid() || !lastBeat.isValid() ||
+            line.between(firstBeat, lastBeat) < 1) {
+        return {};
+    }
+    const audio::FramePos start = std::min(
+            std::max(line.closest(position), firstBeat),
+            line.shifted(lastBeat, -1));
+    const audio::FramePos end = std::min(line.shifted(start, beats), lastBeat);
+    return Range{start, end};
+}
+
+Range moveOnBeats(const QList<PhrasePointer>& phrases,
+        const BeatsPointer& pBeats,
+        const Phrase& phrase,
+        audio::FramePos desiredStart,
+        audio::FramePos trackEnd) {
+    const Range current{phrase.getStartPosition(), phrase.getEndPosition()};
+    const BeatLine line(pBeats);
+    const Range space = freeSpaceAround(phrases, &phrase, current, trackEnd);
+    if (!line.isValid() || !desiredStart.isValid() || !space.isValid()) {
+        return current;
+    }
+    const int beats = wholeBeats(pBeats, current);
+    const audio::FramePos firstStart = line.atOrAfter(space.start);
+    const audio::FramePos lastStart = line.shifted(line.atOrBefore(space.end), -beats);
+    if (!firstStart.isValid() || !lastStart.isValid() || lastStart < firstStart) {
+        return current; // no room for it on the beats
+    }
+    const audio::FramePos start = std::min(
+            std::max(line.closest(desiredStart), firstStart), lastStart);
+    return Range{start, line.shifted(start, beats)};
+}
+
+Range resizeStartOnBeats(const QList<PhrasePointer>& phrases,
+        const BeatsPointer& pBeats,
+        const Phrase& phrase,
+        audio::FramePos desiredStart,
+        audio::FramePos trackEnd) {
+    const Range current{phrase.getStartPosition(), phrase.getEndPosition()};
+    const BeatLine line(pBeats);
+    const Range space = freeSpaceAround(phrases, &phrase, current, trackEnd);
+    if (!line.isValid() || !desiredStart.isValid() || !space.isValid()) {
+        return current;
+    }
+    const audio::FramePos firstStart = line.atOrAfter(space.start);
+    const audio::FramePos lastStart = line.shifted(line.atOrBefore(current.end), -1);
+    if (!firstStart.isValid() || !lastStart.isValid() || lastStart < firstStart) {
+        return current;
+    }
+    const audio::FramePos start = std::min(
+            std::max(line.closest(desiredStart), firstStart), lastStart);
+    return Range{start, current.end};
+}
+
+Range resizeEndOnBeats(const QList<PhrasePointer>& phrases,
+        const BeatsPointer& pBeats,
+        const Phrase& phrase,
+        audio::FramePos desiredEnd,
+        audio::FramePos trackEnd) {
+    const Range current{phrase.getStartPosition(), phrase.getEndPosition()};
+    const BeatLine line(pBeats);
+    const Range space = freeSpaceAround(phrases, &phrase, current, trackEnd);
+    if (!line.isValid() || !desiredEnd.isValid() || !space.isValid()) {
+        return current;
+    }
+    const audio::FramePos firstEnd = line.shifted(line.atOrAfter(current.start), 1);
+    const audio::FramePos lastEnd = line.atOrBefore(space.end);
+    if (!firstEnd.isValid() || !lastEnd.isValid() || lastEnd < firstEnd) {
+        return current;
+    }
+    const audio::FramePos end = std::min(
+            std::max(line.closest(desiredEnd), firstEnd), lastEnd);
+    return Range{current.start, end};
+}
+
+QList<Range> snapAllToBeats(const QList<PhrasePointer>& phrases,
+        const BeatsPointer& pBeats,
+        audio::FramePos trackEnd) {
+    QList<Range> ranges;
+    ranges.reserve(phrases.size());
+    const BeatLine line(pBeats);
+    for (const auto& pPhrase : phrases) {
+        const Range current{pPhrase->getStartPosition(), pPhrase->getEndPosition()};
+        if (!line.isValid()) {
+            ranges.append(current);
+            continue;
+        }
+        const audio::FramePos start = line.closest(current.start);
+        audio::FramePos end = line.closest(current.end);
+        // A phrase that ended inside the track still does.
+        if (trackEnd.isValid() && current.end <= trackEnd + kOnBeatToleranceFrames &&
+                end > trackEnd + kOnBeatToleranceFrames) {
+            end = line.shifted(end, -1);
+        }
+        // Going to the closest beat keeps the order of all edges, so phrases
+        // that did not overlap still do not. Only a phrase shorter than a
+        // beat can lose its length; it is left alone.
+        if (!start.isValid() || !end.isValid() || start >= end) {
+            ranges.append(current);
+        } else {
+            ranges.append(Range{start, end});
+        }
+    }
+    return ranges;
+}
+
 } // namespace PhraseLayout
 
 audio::FramePos phrasePreAlignPosition(audio::FramePos ownTarget,

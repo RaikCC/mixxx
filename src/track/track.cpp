@@ -6,6 +6,7 @@
 #include "library/library_prefs.h"
 #include "moc_track.cpp"
 #include "sources/metadatasource.h"
+#include "track/beatfollow.h"
 #include "track/keyfactory.h"
 #include "util/assert.h"
 #include "util/logger.h"
@@ -465,6 +466,18 @@ bool Track::setBeatsWhileLocked(mixxx::BeatsPointer pBeats) {
         }
     }
 
+    // The markers of the track follow a grid that is changed, see
+    // followBeatsChange(). Several changes may be made before that is
+    // called; the markers belong to the grid before the first of them.
+    if (m_pBeats && pBeats) {
+        if (!m_pBeatsMarkersFollow) {
+            m_pBeatsMarkersFollow = m_pBeats;
+        }
+    } else {
+        // A grid that is removed or made from nothing: nothing to follow.
+        m_pBeatsMarkersFollow.reset();
+    }
+
     m_pBeats = std::move(pBeats);
     m_record.refMetadata().refTrackInfo().setBpm(getBeatsPointerBpm(m_pBeats, getDuration()));
     return true;
@@ -530,8 +543,83 @@ void Track::afterBeatsAndBpmUpdated(
 }
 
 void Track::emitBeatsAndBpmUpdated() {
+    followBeatsChange();
     emit bpmChanged();
     emit beatsUpdated();
+}
+
+void Track::followBeatsChange() {
+    auto locked = lockMutex(&m_qMutex);
+    const mixxx::BeatsPointer pOldBeats = std::move(m_pBeatsMarkersFollow);
+    m_pBeatsMarkersFollow.reset();
+    const mixxx::BeatsPointer pNewBeats = m_pBeats;
+    if (!pOldBeats || !pNewBeats || pOldBeats == pNewBeats) {
+        return;
+    }
+    const QList<CuePointer> cuePoints = m_cuePoints;
+    const QList<NotePointer> notes = m_notes;
+    const QList<PhrasePointer> phrases = m_phrases;
+    const mixxx::audio::FramePos mainCuePosition = m_record.getMainCuePosition();
+    const mixxx::audio::FramePos downbeatPosition = m_record.getDownbeatPosition();
+    const double durationSeconds = getDuration();
+    const mixxx::audio::SampleRate sampleRate = getSampleRate();
+    // The setters below take the lock themselves and announce their changes.
+    locked.unlock();
+
+    using mixxx::BeatFollow::follow;
+
+    for (const auto& pCue : cuePoints) {
+        switch (pCue->getType()) {
+        case mixxx::CueType::HotCue:
+        case mixxx::CueType::Intro:
+        case mixxx::CueType::Outro: {
+            // Each position on its own; an intro or outro may have only one.
+            const Cue::StartAndEndPositions pos = pCue->getStartAndEndPosition();
+            pCue->setStartAndEndPosition(
+                    follow(pOldBeats, pNewBeats, pos.startPosition),
+                    follow(pOldBeats, pNewBeats, pos.endPosition));
+            break;
+        }
+        case mixxx::CueType::Loop: {
+            // Both ends or none, so the loop keeps its length in beats.
+            Cue::StartAndEndPositions pos = pCue->getStartAndEndPosition();
+            if (mixxx::BeatFollow::followBoth(pOldBeats,
+                        pNewBeats,
+                        &pos.startPosition,
+                        &pos.endPosition)) {
+                pCue->setStartAndEndPosition(pos.startPosition, pos.endPosition);
+            }
+            break;
+        }
+        case mixxx::CueType::MainCue:
+            // Below: it is also kept outside of the list of cues.
+        case mixxx::CueType::N60dBSound:
+            // Where the audio starts and ends has nothing to do with beats.
+        case mixxx::CueType::Beat:
+        case mixxx::CueType::Jump:
+        case mixxx::CueType::Invalid:
+            break;
+        }
+    }
+    if (mainCuePosition.isValid()) {
+        setMainCuePosition(follow(pOldBeats, pNewBeats, mainCuePosition));
+    }
+    if (downbeatPosition.isValid()) {
+        setDownbeatPosition(follow(pOldBeats, pNewBeats, downbeatPosition));
+    }
+    for (const auto& pNote : notes) {
+        pNote->setPosition(follow(pOldBeats, pNewBeats, pNote->getPosition()));
+    }
+
+    // Phrases always lie on beats, whatever became of the grid.
+    const mixxx::audio::FramePos trackEnd = sampleRate.isValid() && durationSeconds > 0
+            ? mixxx::audio::FramePos(durationSeconds * sampleRate.value())
+            : mixxx::audio::kInvalidFramePos;
+    const QList<mixxx::PhraseLayout::Range> ranges =
+            mixxx::PhraseLayout::snapAllToBeats(phrases, pNewBeats, trackEnd);
+    for (int i = 0; i < phrases.size(); ++i) {
+        phrases.at(i)->setRange(ranges.at(i).start, ranges.at(i).end);
+    }
 }
 
 void Track::emitChangedSignalsForAllMetadata() {
