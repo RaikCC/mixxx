@@ -7,6 +7,7 @@
 #include <QMouseEvent>
 #include <QPainter>
 #include <QPolygonF>
+#include <QWheelEvent>
 #include <algorithm>
 #include <cmath>
 
@@ -19,7 +20,9 @@
 #include "waveform/phraseprogramsteps.h"
 #include "waveform/phrasesettings.h"
 #include "waveform/phrasestyle.h"
+#include "waveform/waveformwidgetfactory.h"
 #include "widget/wskincolor.h"
+#include "widget/wwaveformviewer.h"
 
 namespace {
 
@@ -43,6 +46,23 @@ constexpr qreal kResizeEdgeHeight = 4.0;
 /// How far the pointer has to move sideways with the button down before a
 /// press counts as dragging the row instead of clicking a block.
 constexpr int kDragThresholdPx = 4;
+
+/// The bar along the bottom that moves the play marker sideways, and the
+/// grip on it below the marker.
+constexpr qreal kPanBarHeight = 7.0;
+constexpr qreal kPanGripHalfWidth = 12.0;
+/// The play marker keeps this far from the ends of the plot, so there is
+/// always something on either side of it.
+constexpr qreal kMinNowMargin = 24.0;
+
+/// One notch of the wheel zooms by this factor.
+constexpr double kZoomStepFactor = 1.15;
+/// The wheel zooms no further than to show this much of the tracks across
+/// the strip, and no less: more than a quarter of an hour shows the whole of
+/// every track on both sides of the marker, less than a minute only a few
+/// phrases. The setting on the preferences page may go beyond either.
+constexpr double kMinVisibleSeconds = 60.0;
+constexpr double kMaxVisibleSeconds = 960.0;
 
 /// After the button is let go the deck is still steered until it has arrived
 /// where the pointer let go: the control that moves it follows the pointer
@@ -176,6 +196,7 @@ void WPhraseTimeline::hideEvent(QHideEvent* pEvent) {
     m_refreshTimer.stop();
     endScrub();
     releaseScrub();
+    endPan();
     m_bPressed = false;
     m_bHovered = false;
     WWidget::hideEvent(pEvent);
@@ -193,14 +214,19 @@ WPhraseTimeline::Layout WPhraseTimeline::computeLayout(
     }
     layout.plotLeft = kDeckLabelWidth;
     layout.plotRight = width() - 2.0;
-    if (layout.plotRight - layout.plotLeft <= 0.0) {
+    if (layout.plotRight - layout.plotLeft <= 2.0 * kMinNowMargin) {
         return layout;
     }
-    // The play marker sits in the middle, as on the scrolling waveforms.
-    layout.nowX = std::round((layout.plotLeft + layout.plotRight) / 2.0);
+    // The play marker sits below that of the waveforms, unless it has been
+    // moved aside.
+    layout.referenceX = referenceNowX(layout.plotLeft, layout.plotRight);
+    layout.nowX = std::round(std::clamp(layout.referenceX + m_nowOffset,
+            layout.plotLeft + kMinNowMargin,
+            layout.plotRight - kMinNowMargin));
     layout.secondWidth = PhraseSettings::timelineSecondWidth(m_pConfig);
     layout.rowCount = static_cast<int>(snapshot.decks.size());
-    layout.rowHeight = (height() - (layout.rowCount + 1) * kRowGap) / layout.rowCount;
+    layout.barTop = height() - kPanBarHeight;
+    layout.rowHeight = (layout.barTop - (layout.rowCount + 1) * kRowGap) / layout.rowCount;
     if (layout.rowHeight < 2.0) {
         return layout;
     }
@@ -242,14 +268,135 @@ WPhraseTimeline::Hit WPhraseTimeline::hitTest(const QPointF& pos) const {
     return hit;
 }
 
+qreal WPhraseTimeline::referenceNowX(qreal plotLeft, qreal plotRight) const {
+    const qreal middle = std::round((plotLeft + plotRight) / 2.0);
+    QWidget* pWindow = window();
+    if (!pWindow || pWindow == this) {
+        return middle;
+    }
+    const bool viewerGone = std::any_of(m_waveformViewers.cbegin(),
+            m_waveformViewers.cend(),
+            [](const QPointer<WWaveformViewer>& pViewer) { return pViewer.isNull(); });
+    if (m_waveformViewers.isEmpty() || viewerGone) {
+        m_waveformViewers.clear();
+        const QList<WWaveformViewer*> viewers = pWindow->findChildren<WWaveformViewer*>();
+        for (WWaveformViewer* pViewer : viewers) {
+            m_waveformViewers.append(pViewer);
+        }
+    }
+    // The waveforms of all decks are stacked with the same width; the
+    // topmost one that is shown is taken.
+    const WWaveformViewer* pTopmost = nullptr;
+    QPoint topmostPos;
+    for (const auto& pViewer : std::as_const(m_waveformViewers)) {
+        // Only waveforms that scroll sideways have a marker to line up with.
+        if (!pViewer || !pViewer->isVisible() || pViewer->width() <= pViewer->height()) {
+            continue;
+        }
+        const QPoint pos = pViewer->mapTo(pWindow, QPoint(0, 0));
+        if (!pTopmost || pos.y() < topmostPos.y()) {
+            pTopmost = pViewer;
+            topmostPos = pos;
+        }
+    }
+    if (!pTopmost) {
+        return middle;
+    }
+    // Drawn the way WaveformWidgetRenderer::drawPlayPosmarker() does.
+    const double markerPosition = WaveformWidgetFactory::instance()->getPlayMarkerPosition();
+    const qreal x = topmostPos.x() +
+            std::round(pTopmost->width() * markerPosition) -
+            mapTo(pWindow, QPoint(0, 0)).x();
+    if (x < plotLeft + kMinNowMargin || x > plotRight - kMinNowMargin) {
+        return middle;
+    }
+    return x;
+}
+
 bool WPhraseTimeline::isOnResizeEdge(const QPointF& pos) const {
     return pos.y() < kResizeEdgeHeight;
+}
+
+bool WPhraseTimeline::isOnPanBar(const QPointF& pos) const {
+    return pos.y() >= height() - kPanBarHeight && pos.x() >= kDeckLabelWidth;
+}
+
+void WPhraseTimeline::zoomBy(double notches) {
+    const double current = PhraseSettings::timelineSecondWidth(m_pConfig);
+    const double plotWidth = width() - 2.0 - kDeckLabelWidth;
+    if (plotWidth <= 0.0 || notches == 0.0) {
+        return;
+    }
+    const double widest = std::min(
+            PhraseSettings::kMaxTimelineSecondWidth, plotWidth / kMinVisibleSeconds);
+    const double narrowest = std::max(
+            PhraseSettings::kMinTimelineSecondWidth, plotWidth / kMaxVisibleSeconds);
+    double wanted = current * std::pow(kZoomStepFactor, notches);
+    // A width set beyond the limits on the preferences page is not pushed
+    // back by the wheel, only kept from going further out.
+    if (notches > 0.0) {
+        wanted = std::min(wanted, std::max(widest, current));
+    } else {
+        wanted = std::max(wanted, std::min(narrowest, current));
+    }
+    wanted = std::round(wanted * 100.0) / 100.0;
+    if (wanted == current) {
+        return;
+    }
+    // Stored at once, like a dragged height: the width is taken from the
+    // setting, and the preferences page shows the zoomed value as well.
+    m_pConfig->setValue(PhraseSettings::kTimelineSecondWidthKey, wanted);
+    update();
+}
+
+void WPhraseTimeline::beginPan(int globalX, Qt::MouseButton button) {
+    m_bPressed = false;
+    m_bPanning = true;
+    m_panButton = button;
+    m_panStartGlobalX = globalX;
+    m_panStartOffset = m_nowOffset;
+    setCursor(Qt::SizeHorCursor);
+    // As for resizing: the pointer may leave the strip for the waveforms,
+    // whose windows keep the mouse events that arrive over them.
+    qApp->installEventFilter(this);
+}
+
+void WPhraseTimeline::panTo(int globalX) {
+    m_nowOffset = m_panStartOffset + (globalX - m_panStartGlobalX);
+    // Not further than the marker can go: dragging back then moves it at
+    // once, instead of first making up for the stretch beyond the end.
+    const qreal plotLeft = kDeckLabelWidth;
+    const qreal plotRight = width() - 2.0;
+    if (plotRight - plotLeft > 2.0 * kMinNowMargin) {
+        const qreal reference = referenceNowX(plotLeft, plotRight);
+        m_nowOffset = std::clamp(m_nowOffset,
+                plotLeft + kMinNowMargin - reference,
+                plotRight - kMinNowMargin - reference);
+    }
+    update();
+}
+
+void WPhraseTimeline::endPan() {
+    if (!m_bPanning) {
+        return;
+    }
+    m_bPanning = false;
+    m_panButton = Qt::NoButton;
+    qApp->removeEventFilter(this);
+    unsetCursor();
+}
+
+void WPhraseTimeline::resetPan() {
+    endPan();
+    m_nowOffset = 0.0;
+    update();
 }
 
 WPhraseTimeline::~WPhraseTimeline() {
     endResize();
     endScrub();
     releaseScrub();
+    endPan();
 }
 
 void WPhraseTimeline::beginResize(int globalY) {
@@ -388,16 +535,20 @@ void WPhraseTimeline::releaseScrub() {
 
 bool WPhraseTimeline::eventFilter(QObject* pObject, QEvent* pEvent) {
     Q_UNUSED(pObject);
-    if (!m_bResizing && !m_bScrubbing) {
+    if (!m_bResizing && !m_bScrubbing && !m_bPanning) {
         return false;
     }
+    // The marker may be moved with the wheel pressed, everything else is
+    // dragged with the left button.
+    const Qt::MouseButton dragButton = m_bPanning ? m_panButton : Qt::LeftButton;
     switch (pEvent->type()) {
     case QEvent::MouseMove: {
         const auto* pMouseEvent = static_cast<QMouseEvent*>(pEvent);
-        if (!(pMouseEvent->buttons() & Qt::LeftButton)) {
+        if (!(pMouseEvent->buttons() & dragButton)) {
             // The button is up although no release was seen: the drag is over.
             endResize();
             endScrub();
+            endPan();
             return false;
         }
 #if QT_VERSION >= QT_VERSION_CHECK(6, 0, 0)
@@ -407,6 +558,8 @@ bool WPhraseTimeline::eventFilter(QObject* pObject, QEvent* pEvent) {
 #endif
         if (m_bResizing) {
             resizeTo(globalPos.y());
+        } else if (m_bPanning) {
+            panTo(globalPos.x());
         } else {
             scrubTo(globalPos.x());
         }
@@ -415,9 +568,10 @@ bool WPhraseTimeline::eventFilter(QObject* pObject, QEvent* pEvent) {
     }
     case QEvent::MouseButtonRelease: {
         const auto* pMouseEvent = static_cast<QMouseEvent*>(pEvent);
-        if (pMouseEvent->button() == Qt::LeftButton) {
+        if (pMouseEvent->button() == dragButton) {
             endResize();
             endScrub();
+            endPan();
             return true;
         }
         return false;
@@ -426,6 +580,7 @@ bool WPhraseTimeline::eventFilter(QObject* pObject, QEvent* pEvent) {
     case QEvent::ApplicationDeactivate:
         endResize();
         endScrub();
+        endPan();
         return false;
     default:
         return false;
@@ -562,9 +717,18 @@ void WPhraseTimeline::mousePressEvent(QMouseEvent* pEvent) {
     const QPointF pos = pEvent->localPos();
     const QPoint globalPos = pEvent->globalPos();
 #endif
+    if (m_bPanning || m_bResizing || m_bScrubbing) {
+        // A second button during a drag changes nothing.
+        return;
+    }
     if (pEvent->button() == Qt::RightButton) {
         handleRightClick(hitTest(pos), pEvent->modifiers());
         update();
+        return;
+    }
+    if (pEvent->button() == Qt::MiddleButton) {
+        // Dragging with the wheel pressed moves the play marker sideways.
+        beginPan(globalPos.x(), Qt::MiddleButton);
         return;
     }
     if (pEvent->button() != Qt::LeftButton) {
@@ -574,6 +738,11 @@ void WPhraseTimeline::mousePressEvent(QMouseEvent* pEvent) {
     if (isOnResizeEdge(pos)) {
         // Dragging the top edge changes the height of the strip.
         beginResize(globalPos.y());
+        return;
+    }
+    if (isOnPanBar(pos)) {
+        // So does dragging the bar along the bottom.
+        beginPan(globalPos.x(), Qt::LeftButton);
         return;
     }
     const Hit hit = hitTest(pos);
@@ -593,7 +762,7 @@ void WPhraseTimeline::mousePressEvent(QMouseEvent* pEvent) {
 }
 
 void WPhraseTimeline::mouseMoveEvent(QMouseEvent* pEvent) {
-    if (m_bResizing || m_bScrubbing) {
+    if (m_bResizing || m_bScrubbing || m_bPanning) {
         // Handled by eventFilter().
         return;
     }
@@ -617,9 +786,12 @@ void WPhraseTimeline::mouseMoveEvent(QMouseEvent* pEvent) {
             return;
         }
     }
-    // The up-down double arrow marks the edge that can be dragged.
+    // The double arrows mark what can be dragged: up-down the top edge,
+    // sideways the bar along the bottom.
     if (isOnResizeEdge(pos)) {
         setCursor(Qt::SizeVerCursor);
+    } else if (isOnPanBar(pos)) {
+        setCursor(Qt::SizeHorCursor);
     } else {
         unsetCursor();
     }
@@ -627,6 +799,10 @@ void WPhraseTimeline::mouseMoveEvent(QMouseEvent* pEvent) {
 }
 
 void WPhraseTimeline::mouseReleaseEvent(QMouseEvent* pEvent) {
+    if (m_bPanning && pEvent->button() == m_panButton) {
+        endPan();
+        return;
+    }
     if (pEvent->button() != Qt::LeftButton) {
         WWidget::mouseReleaseEvent(pEvent);
         return;
@@ -647,9 +823,41 @@ void WPhraseTimeline::mouseReleaseEvent(QMouseEvent* pEvent) {
     }
 }
 
+void WPhraseTimeline::mouseDoubleClickEvent(QMouseEvent* pEvent) {
+#if QT_VERSION >= QT_VERSION_CHECK(6, 0, 0)
+    const QPointF pos = pEvent->position();
+#else
+    const QPointF pos = pEvent->localPos();
+#endif
+    // A double click with the wheel, or on the bar along the bottom, puts the
+    // play marker back below that of the waveforms. The first click of it
+    // has started a drag of the marker that did not move it.
+    if (pEvent->button() == Qt::MiddleButton ||
+            (pEvent->button() == Qt::LeftButton && isOnPanBar(pos))) {
+        resetPan();
+        return;
+    }
+    // Anything else counts as a second press, as before: a double click on a
+    // block jumps there twice.
+    mousePressEvent(pEvent);
+}
+
+void WPhraseTimeline::wheelEvent(QWheelEvent* pEvent) {
+    pEvent->accept();
+    if (m_bResizing || m_bScrubbing || m_bPanning) {
+        return;
+    }
+    // Up shows less time, larger, as on the waveforms. Wheels and touchpads
+    // that scroll finer than a notch at a time zoom by a part of a step.
+    const int delta = pEvent->angleDelta().y();
+    if (delta != 0) {
+        zoomBy(delta / 120.0);
+    }
+}
+
 void WPhraseTimeline::leaveEvent(QEvent* pEvent) {
     m_bHovered = false;
-    if (!m_bResizing) {
+    if (!m_bResizing && !m_bPanning) {
         unsetCursor();
     }
     WWidget::leaveEvent(pEvent);
@@ -887,7 +1095,44 @@ void WPhraseTimeline::paintEvent(QPaintEvent* pEvent) {
                 QString::number(deckState.number));
     }
 
-    // The play marker: fixed, across all rows.
-    painter.setPen(QPen(m_nowColor, 1.0));
-    painter.drawLine(QPointF(layout.nowX + 0.5, 0.0), QPointF(layout.nowX + 0.5, height()));
+    // The bar along the bottom that moves the play marker, with its grip
+    // below the marker. Once the marker has been moved, a notch shows where
+    // it came from: below the marker of the waveforms.
+    const QRectF bar(layout.plotLeft,
+            layout.barTop,
+            layout.plotRight - layout.plotLeft,
+            kPanBarHeight);
+    QColor barColor = m_textColor;
+    barColor.setAlphaF(0.10f);
+    painter.fillRect(bar, barColor);
+    if (layout.nowX != std::round(layout.referenceX)) {
+        QColor notchColor = m_textColor;
+        notchColor.setAlphaF(0.6f);
+        painter.fillRect(QRectF(std::round(layout.referenceX) - 1.0,
+                                 layout.barTop + 1.0,
+                                 3.0,
+                                 kPanBarHeight - 2.0),
+                notchColor);
+    }
+    const bool gripActive = m_bPanning || (m_bHovered && isOnPanBar(m_hoverPos));
+    QColor gripColor = m_nowColor;
+    gripColor.setAlphaF(gripActive ? 0.75f : 0.40f);
+    const QRectF grip(layout.nowX - kPanGripHalfWidth,
+            layout.barTop + 1.0,
+            2.0 * kPanGripHalfWidth + 1.0,
+            kPanBarHeight - 1.0);
+    painter.setClipRect(bar);
+    painter.fillRect(grip, gripColor);
+    // Two short grooves on either side of the marker line mark the grip as
+    // something to take hold of.
+    QColor grooveColor = m_backgroundColor;
+    grooveColor.setAlphaF(0.8f);
+    for (const qreal dx : {-6.0, -3.0, 3.0, 6.0}) {
+        painter.fillRect(QRectF(layout.nowX + dx, layout.barTop + 2.0, 1.0, kPanBarHeight - 3.0),
+                grooveColor);
+    }
+    painter.setClipping(false);
+
+    // The play marker: across all rows, ending right where the grip begins.
+    painter.fillRect(QRectF(layout.nowX, 0.0, 1.0, grip.top()), m_nowColor);
 }

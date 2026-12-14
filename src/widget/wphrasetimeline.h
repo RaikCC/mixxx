@@ -2,6 +2,8 @@
 
 #include <QColor>
 #include <QElapsedTimer>
+#include <QList>
+#include <QPointer>
 #include <QTimer>
 
 #include "preferences/usersettings.h"
@@ -12,19 +14,32 @@
 
 class QDomNode;
 class SkinContext;
+class WWaveformViewer;
 
 /// A narrow strip that shows the phrases of all decks at once (see
 /// src/track/phrase.h): one row per deck that has a track, stacked, each with
 /// the phrases of its track as blocks in the colour of their type.
 ///
-/// The play marker is a fixed line in the middle, as on the scrolling
-/// waveforms; the blocks move past it. The scale is in real time: every
-/// second of playing time is the same number of pixels wide (a setting), at
-/// the current tempo of each deck. A block is as wide as its phrase takes to
-/// play right now. How much of the tracks fits on the strip follows from that
-/// width; it does not always show everything. Edges of blocks in different
-/// rows that sit above each other are reached at the same moment, whatever
-/// the tempos of the tracks.
+/// The play marker is a fixed line, as on the scrolling waveforms; the blocks
+/// move past it. It stands exactly below the play marker of the waveforms
+/// above, wherever the skin puts them (the controls beside the waveforms can
+/// be folded out, which moves them), see referenceNowX(). The scale is in
+/// real time: every second of playing time is the same number of pixels wide
+/// (a setting), at the current tempo of each deck. A block is as wide as its
+/// phrase takes to play right now. How much of the tracks fits on the strip
+/// follows from that width; it does not always show everything. Edges of
+/// blocks in different rows that sit above each other are reached at the same
+/// moment, whatever the tempos of the tracks.
+///
+/// The view can be changed with the mouse:
+///  - The wheel zooms, around the play marker: up shows less time, larger,
+///    as on the waveforms. The width of a second is stored as the setting at
+///    once. Between kMinVisibleSeconds and kMaxVisibleSeconds stay in view.
+///  - The play marker can be moved sideways, to see more of what comes or of
+///    what has been: by dragging the bar along the bottom of the strip (its
+///    grip sits below the marker), or by dragging anywhere with the wheel
+///    pressed. A double click on the bar, or with the wheel, puts it back
+///    below the marker of the waveforms. The move is not stored.
 ///
 /// Phrases that take part in a coincidence - the end of a phrase on one deck
 /// falls on the start of a phrase on another, in time - get a pulsing, glowing
@@ -79,6 +94,8 @@ class WPhraseTimeline : public WWidget {
     void mousePressEvent(QMouseEvent* pEvent) override;
     void mouseMoveEvent(QMouseEvent* pEvent) override;
     void mouseReleaseEvent(QMouseEvent* pEvent) override;
+    void mouseDoubleClickEvent(QMouseEvent* pEvent) override;
+    void wheelEvent(QWheelEvent* pEvent) override;
     void leaveEvent(QEvent* pEvent) override;
 
   private slots:
@@ -93,9 +110,13 @@ class WPhraseTimeline : public WWidget {
         qreal plotRight{0.0};
         /// x of the play marker
         qreal nowX{0.0};
+        /// x of the play marker of the waveforms, where nowX returns to.
+        qreal referenceX{0.0};
         qreal secondWidth{0.0};
         qreal rowHeight{0.0};
         qreal top{0.0};
+        /// Top of the bar along the bottom that moves the play marker.
+        qreal barTop{0.0};
         int rowCount{0};
 
         qreal xOfSecond(double secondsFromNow) const {
@@ -117,8 +138,24 @@ class WPhraseTimeline : public WWidget {
     };
     Hit hitTest(const QPointF& pos) const;
 
+    /// Where the play marker of the waveforms is, in the coordinates of the
+    /// strip; the middle of the plot if there is no waveform to go by.
+    qreal referenceNowX(qreal plotLeft, qreal plotRight) const;
+
     /// Takes the height from the settings.
     void applyHeight();
+
+    /// Zooms by `notches` turns of the wheel, positive to show less time.
+    void zoomBy(double notches);
+
+    /// Whether `pos` is on the bar along the bottom that moves the marker.
+    bool isOnPanBar(const QPointF& pos) const;
+    // Moving the play marker sideways, by the bar or with the wheel pressed.
+    void beginPan(int globalX, Qt::MouseButton button);
+    void panTo(int globalX);
+    void endPan();
+    /// Puts the play marker back below that of the waveforms.
+    void resetPan();
 
     /// Whether `pos` is on the top edge, which resizes the strip when dragged.
     bool isOnResizeEdge(const QPointF& pos) const;
@@ -193,6 +230,20 @@ class WPhraseTimeline : public WWidget {
     bool m_bResizing{false};
     int m_resizeStartHeight{0};
     int m_resizeStartGlobalY{0};
+
+    /// How far the play marker has been moved from below that of the
+    /// waveforms, in pixels.
+    qreal m_nowOffset{0.0};
+    // Moving the marker: the button that does it, and the pointer position
+    // (global x) and the offset at the press.
+    bool m_bPanning{false};
+    Qt::MouseButton m_panButton{Qt::NoButton};
+    int m_panStartGlobalX{0};
+    qreal m_panStartOffset{0.0};
+
+    /// The waveforms whose play marker the strip lines up with. Looked up
+    /// once, and again when one of them is gone.
+    mutable QList<QPointer<WWaveformViewer>> m_waveformViewers;
     QColor m_backgroundColor;
     QColor m_nowColor;
     QColor m_textColor;

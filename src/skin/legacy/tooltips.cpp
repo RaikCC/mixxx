@@ -508,10 +508,14 @@ void Tooltips::addStandardTooltips() {
 
     add("phrase_timeline")
             << tr("Phrase Timeline")
-            << tr("The phrases of all decks, one row per deck. The line in "
-                  "the middle is the play position.")
+            << tr("The phrases of all decks, one row per deck. The line below "
+                  "the play marker of the waveforms is the play position.")
             << tr("Every second of playing time has the same width, so edges "
                   "that sit above each other are reached at the same moment.")
+            << tr("Turn the mouse wheel to zoom. Drag the bar along the bottom, "
+                  "or drag with the wheel pressed, to move the play position "
+                  "sideways; double-click the bar, or with the wheel, to put "
+                  "it back.")
             << tr("Drag the top edge to change the height. Height and width "
                   "are also set on the Phrases page of the preferences.")
             << tr("A phrase pulses when it ends where a phrase of another "

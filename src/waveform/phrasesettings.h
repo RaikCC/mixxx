@@ -13,10 +13,11 @@ namespace PhraseSettings {
 
 inline const QString kGroup = QStringLiteral("[Phrases]");
 
-/// Height of the phrase timeline below the waveforms, in pixels.
+/// Height of the phrase timeline below the waveforms, in pixels. The least
+/// leaves room for two rows above the bar that moves the play marker.
 inline const ConfigKey kTimelineHeightKey(kGroup, QStringLiteral("TimelineHeightPx"));
 constexpr int kDefaultTimelineHeight = 30;
-constexpr int kMinTimelineHeight = 12;
+constexpr int kMinTimelineHeight = 24;
 constexpr int kMaxTimelineHeight = 200;
 
 /// Width of one second of playing time on the phrase timeline, in pixels.
