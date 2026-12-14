@@ -591,8 +591,52 @@ Phrase hat ihren eigenen Anfang und ihre eigene Länge, es gibt kein Raster.
   (`WPhraseTimeline`), in LateNight direkt unter den Waveforms, sichtbar mit
   PHRASES. Eine Zeile pro Deck mit geladenem Track, die Phrasen als Blöcke in
   Typfarbe mit Label.
-  - **Der Abspielmarker steht fest in der Mitte**, die Blöcke laufen daran
-    vorbei, wie in den scrollenden Waveforms.
+  - **Der Abspielmarker steht fest**, die Blöcke laufen daran vorbei, wie in
+    den scrollenden Waveforms — und zwar **genau unter dem Marker der
+    Waveforms** (seit 2026-12-14, `referenceNowX()`). Vorher saß er in der
+    Mitte des Streifens. Der ist aber breiter als die Waveforms: Links sitzen
+    der Schalter und der aufklappbare Bereich der Stem-Steuerung (240 px),
+    rechts der Schalter und die Beatgrid-Steuerung. Bei Raik (beide
+    aufgeklappt, 1920 px) lag der Marker des Streifens deshalb links von dem
+    der Waveforms. Jetzt sucht der Streifen die `WWaveformViewer` seines
+    Fensters (`findChildren`, als `QPointer` gemerkt), nimmt den obersten
+    sichtbaren, der seitwärts scrollt, und rechnet dessen Marker
+    (`width × PlayMarkerPosition`, gerundet wie
+    `drawPlayPosmarker()`) per `mapTo(window())` in die eigenen Koordinaten um
+    — nicht über globale Koordinaten, die unter Wayland nicht taugen. Das
+    geschieht bei jedem Zeichnen, folgt also dem Auf- und Zuklappen sofort.
+    Gibt es keine passende Waveform, bleibt es bei der Mitte. Geprüft in der
+    Test-Instanz (X11): Marker beider Seiten in derselben Pixelspalte, mit
+    und ohne Stem-Steuerung (1013 bzw. 893).
+  - **Zoomen mit dem Mausrad** (2026-12-14): um den Marker, nach oben wird
+    es größer (wie in den Waveforms), je Rastung Faktor 1,15, feinere Räder
+    und Touchpads anteilig. Der Zoom **ist** die Einstellung „Breite"
+    (px pro Sekunde) und wird wie die gezogene Höhe sofort gespeichert. Das Rad
+    geht nicht über 60 s bis 16 min sichtbare Zeit über die Breite des
+    Streifens hinaus (bei 1904 px Zeichenfläche: 31,7 bis 1,98 px/s): Weniger
+    als eine Minute zeigt nur noch wenige Phrasen, mehr als eine
+    Viertelstunde zeigt jeden Track auf beiden Seiten des Markers schon ganz.
+    Ein Wert, der über die Einstellungsseite außerhalb davon gesetzt wurde,
+    wird vom Rad nicht zurückgeholt, nur nicht weiter getrieben. Raiks
+    Wunsch: „sinnvolle Zoomstufe begrenzen, damit man nicht die Übersicht
+    verliert". In der Test-Instanz (X11) geht nach dem Hineinfahren die erste
+    Rastung verloren (XInput2 braucht erst ein Scroll-Ereignis, um den
+    Ausgangswert der Scroll-Achse zu kennen); das ist eine Eigenheit des
+    Testaufbaus.
+  - **Den Marker verschieben** (2026-12-14), um mehr von dem zu sehen, was
+    kommt oder was war: an der **Leiste unten im Streifen** ziehen (7 px hoch,
+    Griff mit Rillen unter dem Marker, Zeiger waagrechter Doppelpfeil; die
+    Markerlinie endet direkt über dem Griff, auf Raiks Wunsch) oder
+    irgendwo im Streifen **mit gedrücktem Mausrad** ziehen. Die Blöcke hängen
+    am Marker und wandern mit. Er bleibt 24 px von den Enden der Zeichenfläche
+    weg. Ist er verschoben, zeigt eine **Kerbe in der Leiste**, wohin er
+    gehört. **Doppelklick auf die Leiste oder mit dem Mausrad** stellt ihn
+    zurück unter den Marker der Waveforms. Der Versatz wird nicht gespeichert.
+    Das Ziehen läuft über denselben Event-Filter an der ganzen Anwendung wie
+    Höhe und Zeilen-Zug (der Zeiger darf auf die Waveforms wandern). Ein
+    Doppelklick links auf einen Block bleibt zwei Klicks (zwei Sprünge), wie
+    vorher. Wegen der Leiste ist die Mindesthöhe des Streifens jetzt 24 px
+    (vorher 12), damit zwei Zeilen darüber Platz haben.
   - **Maßstab in Echtzeit:** Jede Sekunde Abspielzeit ist gleich breit
     (Einstellung, Vorgabe 8 px), und zwar beim **aktuellen Tempo** des
     jeweiligen Decks: Ein Block ist so breit, wie seine Phrase jetzt gerade
