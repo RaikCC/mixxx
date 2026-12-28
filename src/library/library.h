@@ -36,14 +36,14 @@ class WLibrary;
 class WRecommendationPanel;
 class QAbstractItemModel;
 
-#ifdef __ENGINEPRIME__
 namespace mixxx {
+#ifdef __ENGINEPRIME__
 class LibraryExporter;
+#endif
 namespace recommendations {
 class RecommendationService;
 } // namespace recommendations
 } // namespace mixxx
-#endif
 
 // A Library class is a container for all the model-side aspects of the library.
 // A library widget can be attached to the Library object by calling bindLibraryWidget.
