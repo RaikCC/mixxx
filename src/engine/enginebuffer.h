@@ -137,6 +137,16 @@ class EngineBuffer : public EngineObject {
     void requestEnableSync(bool enabled);
     void requestSyncMode(SyncMode mode);
 
+    /// Returns true if a sync request waits for being processed in the callback.
+    bool isSyncRequestQueued() const;
+    /// While set, process() leaves sync requests in the queue. Processing them
+    /// reads and modifies the state of all decks, which is only allowed as long
+    /// as the decks are processed one after the other.
+    /// Must only be called by EngineMixer, before it processes the channels.
+    void setSyncRequestsDeferred(bool deferred) {
+        m_syncRequestsDeferred = deferred;
+    }
+
     // The process methods all run in the audio callback.
     void process(CSAMPLE* pOut, const std::size_t bufferSize) override;
     void processSlip(std::size_t bufferSize);
@@ -494,6 +504,7 @@ class EngineBuffer : public EngineObject {
     QAtomicInt m_iSeekPhaseQueued;
     QAtomicInt m_iEnableSyncQueued;
     QAtomicInt m_iSyncModeQueued;
+    bool m_syncRequestsDeferred{false};
     ControlValueAtomic<QueuedSeek> m_queuedSeek;
     bool m_previousBufferSeek = false;
 

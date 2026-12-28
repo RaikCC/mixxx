@@ -1419,7 +1419,15 @@ void EngineBuffer::processSlip(std::size_t bufferSize) {
     }
 }
 
+bool EngineBuffer::isSyncRequestQueued() const {
+    return m_iEnableSyncQueued.loadAcquire() != SYNC_REQUEST_NONE ||
+            m_iSyncModeQueued.loadAcquire() != static_cast<int>(SyncMode::Invalid);
+}
+
 void EngineBuffer::processSyncRequests() {
+    if (m_syncRequestsDeferred) {
+        return;
+    }
     SyncRequestQueued enable_request =
             static_cast<SyncRequestQueued>(
                     m_iEnableSyncQueued.fetchAndStoreRelease(SYNC_REQUEST_NONE));

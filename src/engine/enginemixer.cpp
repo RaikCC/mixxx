@@ -419,8 +419,24 @@ void EngineMixer::processChannels(std::size_t bufferSize) {
 
     // Now that the list is built and ordered, do the processing.
     const int activeChannelCount = m_activeChannels.size() - activeChannelsStartIndex;
-    if (m_parallelDecks && activeChannelCount > 1 &&
-            !m_pEngineSync->syncDeckExists()) {
+    bool parallel = m_parallelDecks && activeChannelCount > 1 &&
+            !m_pEngineSync->syncDeckExists();
+    // A queued sync request couples the decks in this very callback, even though
+    // there is no sync deck yet: it picks the leader among all decks and adjusts
+    // their rates.
+    for (int i = activeChannelsStartIndex; parallel && i < m_activeChannels.size(); ++i) {
+        const EngineBuffer* pEngineBuffer = m_activeChannels[i]->m_pChannel->getEngineBuffer();
+        parallel = !pEngineBuffer || !pEngineBuffer->isSyncRequestQueued();
+    }
+    // Requests that arrive from now on wait for the next callback, which will
+    // then process the channels serially.
+    for (int i = activeChannelsStartIndex; i < m_activeChannels.size(); ++i) {
+        EngineBuffer* pEngineBuffer = m_activeChannels[i]->m_pChannel->getEngineBuffer();
+        if (pEngineBuffer) {
+            pEngineBuffer->setSyncRequestsDeferred(parallel);
+        }
+    }
+    if (parallel) {
         // Parallel deck processing: distribute the per-channel work (sample
         // reads, keylock stretching, per-deck effects) over the DeckWorker
         // pool and this thread, then wait for all channels before mixing.
