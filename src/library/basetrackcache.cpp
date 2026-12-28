@@ -357,7 +357,8 @@ QVariant BaseTrackCache::getTrackValueForColumn(TrackPointer pTrack,
     if (fieldIndex(ColumnCache::COLUMN_LIBRARYTABLE_REPLAYGAIN) == column) {
         return QVariant{pTrack->getReplayGain().getRatio()};
     }
-    if (fieldIndex(ColumnCache::COLUMN_LIBRARYTABLE_PLAYED) == column) {
+    if (fieldIndex(ColumnCache::COLUMN_LIBRARYTABLE_PLAYED) == column ||
+            fieldIndex(ColumnCache::COLUMN_LIBRARYTABLE_SESSION_PLAYED) == column) {
         return QVariant{pTrack->getPlayCounter().isPlayed()};
     }
     if (fieldIndex(ColumnCache::COLUMN_LIBRARYTABLE_TIMESPLAYED) == column) {
@@ -687,6 +688,7 @@ int BaseTrackCache::compareColumnValues(int sortColumn,
             sortColumn == fieldIndex(ColumnCache::COLUMN_LIBRARYTABLE_CHANNELS) ||
             sortColumn == fieldIndex(ColumnCache::COLUMN_LIBRARYTABLE_TIMESPLAYED) ||
             sortColumn == fieldIndex(ColumnCache::COLUMN_LIBRARYTABLE_RATING) ||
+            sortColumn == fieldIndex(ColumnCache::COLUMN_LIBRARYTABLE_SESSION_PLAYED) ||
             sortColumn == fieldIndex(ColumnCache::COLUMN_PLAYLISTTRACKSTABLE_POSITION)
     ) {
         // Sort as floats.

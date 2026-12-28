@@ -7,6 +7,7 @@
 #include <QTextOption>
 #include <QWidgetAction>
 
+#include "library/dao/trackschema.h"
 #include "library/trackmodel.h"
 #include "moc_wtracktableviewheader.cpp"
 #include "util/math.h"
@@ -63,6 +64,36 @@ HeaderViewState::HeaderViewState(const WTrackTableViewHeader& headers) {
                 static_cast<int>(headers.sortIndicatorOrder()));
     }
 }
+
+namespace {
+
+/// The model has this column at its end, but nobody would find it there. Until
+/// the user moves it, it is in front of the title.
+void placeSessionPlayedColumn(QHeaderView* pHeaders) {
+    int session = -1;
+    int title = -1;
+    for (int li = 0; li < pHeaders->count(); ++li) {
+        const QString name = pHeaders->model()->headerData(
+                                                      li, Qt::Horizontal, TrackModel::kHeaderNameRole)
+                                     .toString();
+        if (name == LIBRARYTABLE_SESSION_PLAYED) {
+            session = li;
+        } else if (name == LIBRARYTABLE_TITLE) {
+            title = li;
+        }
+    }
+    if (session < 0 || title < 0) {
+        return;
+    }
+    pHeaders->resizeSection(session,
+            pHeaders->model()->headerData(
+                                     session, Qt::Horizontal, TrackModel::kHeaderWidthRole)
+                    .toInt());
+    // It comes from behind the title, which moves by one.
+    pHeaders->moveSection(pHeaders->visualIndex(session), pHeaders->visualIndex(title));
+}
+
+} // anonymous namespace
 
 HeaderViewState::HeaderViewState(const QString& base64serialized) {
     // First decode the array from Base64, then initialize the protobuf from it.
@@ -135,6 +166,9 @@ void HeaderViewState::restoreState(WTrackTableViewHeader* pHeaders) {
         int size = math_max(header.size(), WTTVH_MINIMUM_SECTION_SIZE);
         pHeaders->resizeSection(li, size);
         pHeaders->moveSection(pHeaders->visualIndex(li), vi);
+    }
+    if (!map.contains(LIBRARYTABLE_SESSION_PLAYED)) {
+        placeSessionPlayedColumn(pHeaders);
     }
     if (m_view_state.sort_indicator_shown()) {
         pHeaders->setSortIndicator(
@@ -314,6 +348,7 @@ void WTrackTableViewHeader::loadDefaultHeaderState() {
             resizeSection(i, header_size);
         }
     }
+    placeSessionPlayedColumn(this);
 }
 
 bool WTrackTableViewHeader::hasPersistedHeaderState() {

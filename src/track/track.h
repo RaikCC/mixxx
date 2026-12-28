@@ -270,9 +270,7 @@ class Track : public QObject {
 
     PlayCounter getPlayCounter() const;
     void setPlayCounter(const PlayCounter& playCounter);
-    void resetPlayCounter(int iTimesPlayed = 0) {
-        setPlayCounter(PlayCounter(iTimesPlayed));
-    }
+    void resetPlayCounter(int iTimesPlayed = 0);
     // Sets played status and increments or decrements the play count
     void updatePlayCounter(bool bPlayed = true);
     // Sets played status but leaves play count untouched

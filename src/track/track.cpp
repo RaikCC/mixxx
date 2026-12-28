@@ -874,13 +874,16 @@ PlayCounter Track::getPlayCounter() const {
 void Track::setPlayCounter(const PlayCounter& playCounter) {
     auto locked = lockMutex(&m_qMutex);
     if (compareAndSet(m_record.ptrPlayCounter(), playCounter)) {
-        const TrackId trackId = m_record.getId();
-        if (!playCounter.isPlayed()) {
-            SessionPlayedTracks::instance().set(trackId, false);
-        }
+        // SessionPlayedTracks must not follow here: TrackDAO sets the values
+        // of a track it loads one after the other, the played flag last.
         markDirtyAndUnlock(&locked);
         emit timesPlayedChanged();
     }
+}
+
+void Track::resetPlayCounter(int iTimesPlayed) {
+    SessionPlayedTracks::instance().set(getId(), false);
+    setPlayCounter(PlayCounter(iTimesPlayed));
 }
 
 void Track::updatePlayCounter(bool bPlayed) {

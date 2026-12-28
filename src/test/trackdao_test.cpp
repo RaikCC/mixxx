@@ -4,6 +4,7 @@
 #include "test/librarytest.h"
 #include "track/globaltrackcache.h"
 #include "track/note.h"
+#include "track/sessionplayedtracks.h"
 #include "track/track.h"
 
 using ::testing::UnorderedElementsAre;
@@ -222,4 +223,36 @@ TEST_F(TrackDAOTest, phrasesInFrontOfTheTrackPersisted) {
     // it for "no position". It comes back that tiny bit off, but it comes back.
     EXPECT_NEAR(end1.value(), reloaded.at(0)->getEndPosition().value(), 0.001);
     EXPECT_NEAR(start2.value(), reloaded.at(1)->getStartPosition().value(), 0.001);
+}
+
+// Loading a track sets the number of plays before the played flag. The check
+// mark of the session must not take that for "not played".
+TEST_F(TrackDAOTest, sessionPlayedSurvivesReloadingTheTrack) {
+    auto& session = SessionPlayedTracks::instance();
+    const mixxx::FileInfo fileInfo(
+            QDir(QDir::tempPath()), QStringLiteral("played-in-session.mp3"));
+    TrackPointer pTrack = Track::newTemporary(mixxx::FileAccess(fileInfo));
+    pTrack->setDuration(135);
+    const TrackId trackId = internalCollection()->addTrack(pTrack, false);
+    ASSERT_TRUE(trackId.isValid());
+    pTrack.reset();
+
+    pTrack = internalCollection()->getTrackById(trackId);
+    ASSERT_TRUE(pTrack);
+    EXPECT_FALSE(session.contains(trackId));
+    pTrack->updatePlayCounter();
+    EXPECT_TRUE(session.contains(trackId));
+    ASSERT_EQ(TrackCollectionManager::SaveTrackResult::Saved,
+            trackCollectionManager()->saveTrack(pTrack));
+    pTrack.reset();
+    ASSERT_TRUE(GlobalTrackCacheLocker().isEmpty());
+
+    pTrack = internalCollection()->getTrackById(trackId);
+    ASSERT_TRUE(pTrack);
+    EXPECT_TRUE(pTrack->getPlayCounter().isPlayed());
+    EXPECT_TRUE(session.contains(trackId));
+
+    // By hand it still goes away.
+    pTrack->resetPlayCounter();
+    EXPECT_FALSE(session.contains(trackId));
 }

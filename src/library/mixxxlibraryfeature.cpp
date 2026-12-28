@@ -90,6 +90,12 @@ MixxxLibraryFeature::MixxxLibraryFeature(Library* pLibrary,
         qualifiedTableColumns.append(mixxx::trackschema::tableForColumn(col) +
                 QLatin1Char('.') + col);
     }
+    // At the end, so that the indices of the other columns stay the same: the
+    // saved header states contain one. The value is only for sorting, for
+    // the check mark see BaseTrackTableModel::data().
+    columns.append(LIBRARYTABLE_SESSION_PLAYED);
+    qualifiedTableColumns.append(QStringLiteral("library.") + LIBRARYTABLE_PLAYED +
+            QStringLiteral(" AS ") + LIBRARYTABLE_SESSION_PLAYED);
 
     QSqlQuery query(m_pTrackCollection->database());
     QString tableName = "library_cache_view";

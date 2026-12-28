@@ -52,6 +52,8 @@ const QString LIBRARYTABLE_COVERART_LOCATION = QStringLiteral("coverart_location
 const QString LIBRARYTABLE_COVERART_COLOR = QStringLiteral("coverart_color");
 const QString LIBRARYTABLE_COVERART_DIGEST = QStringLiteral("coverart_digest");
 const QString LIBRARYTABLE_COVERART_HASH = QStringLiteral("coverart_hash");
+// Not in the database, only in the views: the check mark column.
+const QString LIBRARYTABLE_SESSION_PLAYED = QStringLiteral("session_played");
 const QString LIBRARYTABLE_CRATE = QStringLiteral("crate");
 
 const QString TRACKLOCATIONSTABLE_ID = QStringLiteral("id");

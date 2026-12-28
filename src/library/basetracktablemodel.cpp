@@ -19,6 +19,7 @@
 #include "library/tabledelegates/multilineeditdelegate.h"
 #include "library/tabledelegates/overviewdelegate.h"
 #include "library/tabledelegates/previewbuttondelegate.h"
+#include "library/tabledelegates/sessionplayeddelegate.h"
 #include "library/tabledelegates/stardelegate.h"
 #include "library/trackcollection.h"
 #include "library/trackcollectionmanager.h"
@@ -385,6 +386,8 @@ QAbstractItemDelegate* BaseTrackTableModel::delegateForColumn(
         return pCoverArtDelegate;
     } else if (index == fieldIndex(ColumnCache::COLUMN_LIBRARYTABLE_KEY)) {
         return new KeyDelegate(pTableView);
+    } else if (index == fieldIndex(ColumnCache::COLUMN_LIBRARYTABLE_SESSION_PLAYED)) {
+        return new SessionPlayedDelegate(pTableView);
     } else if (index == fieldIndex(ColumnCache::COLUMN_LIBRARYTABLE_WAVESUMMARYHEX)) {
         auto* pOverviewDelegate = new OverviewDelegate(pTableView);
         connect(pOverviewDelegate,
@@ -452,16 +455,16 @@ QVariant BaseTrackTableModel::data(
         }
     }
 
-    // A check mark in front of the title: played since Mixxx was started.
-    if (role == Qt::DecorationRole &&
-            mapColumn(index.column()) == ColumnCache::COLUMN_LIBRARYTABLE_TITLE) {
-        // The flag first: external libraries do not have it, and looking up
-        // the track id is expensive there.
-        const bool isPlayed =
-                rawSiblingValue(index, ColumnCache::COLUMN_LIBRARYTABLE_PLAYED).toBool();
-        return isPlayed && SessionPlayedTracks::instance().contains(getTrackId(index))
+    // The check mark: played since Mixxx was started. Not the value from the
+    // database, which is left over if Mixxx was not ended properly.
+    if (mapColumn(index.column()) == ColumnCache::COLUMN_LIBRARYTABLE_SESSION_PLAYED) {
+        if ((role != Qt::DecorationRole && role != Qt::ToolTipRole) ||
+                !SessionPlayedTracks::instance().contains(getTrackId(index))) {
+            return QVariant();
+        }
+        return role == Qt::DecorationRole
                 ? QVariant(SessionPlayedTracks::icon())
-                : QVariant();
+                : QVariant(tr("Played since Mixxx was started"));
     }
 
     // Return the preferred (default) width of the Color column.
@@ -974,6 +977,7 @@ Qt::ItemFlags BaseTrackTableModel::readWriteFlags(
             column == fieldIndex(ColumnCache::COLUMN_TRACKLOCATIONSTABLE_LOCATION) ||
             column == fieldIndex(ColumnCache::COLUMN_LIBRARYTABLE_REPLAYGAIN) ||
             column == fieldIndex(ColumnCache::COLUMN_LIBRARYTABLE_SAMPLERATE) ||
+            column == fieldIndex(ColumnCache::COLUMN_LIBRARYTABLE_SESSION_PLAYED) ||
             column == fieldIndex(ColumnCache::COLUMN_LIBRARYTABLE_WAVESUMMARYHEX)) {
         return readOnlyFlags(index);
     }
