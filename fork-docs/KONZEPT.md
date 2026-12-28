@@ -41,6 +41,7 @@ Eine **Note** besteht mindestens aus:
 - **Content-String** — der Notiztext. Muss **Zeilenumbrüche** akzeptieren und speichern. Die konkrete Kodierung des Umbruchs (`\n` vs. Carriage Return o. Ä.) ist Implementierungsdetail.
 - **Zeitliche Position (Timecode)** — der Punkt im Track, zu dem die Note gehört, in einer Mixxx-nativen Zeit-/Positionsangabe.
 - **Optionale Track-Referenz** — die ID eines **anderen** Tracks, auf den sich die Note bezieht (für Übergangs-Notes, Abschnitt 8). Default: keine Referenz (Note bezieht sich auf den eigenen Track).
+- **Richtung** (nur mit Track-Referenz) — ausgehend, eingehend oder other, siehe Abschnitt 8.
 - **Markdown-Formatierung:** Der Content soll **einfaches Markdown** erlauben, mindestens **kursiv** und **fett**.
 
 Mehrere Notes pro Track sind möglich. Gespeichert werden die Note-Objekte in den **Metadaten / der Datenbank des jeweiligen Tracks**, an dem sie hängen.
@@ -97,6 +98,14 @@ Beim Bearbeiten einer Note ein **Dropdown** (neben dem Lösch-Symbol):
 - Erster, vorausgewählter Eintrag: **„Auf diesen Track beziehen"** (deckeigene Note — Default beim Anlegen).
 - Darunter die aktuell **geladenen** Tracks der anderen Decks, im Format `Deck 2: Trackname - Artist`.
 - Decks **ohne** geladenen Track erscheinen **nicht** im Dropdown.
+
+### Richtung
+Eine Note mit Track-Referenz hat eine Richtung (seit 2026-12-28, vorher das erste Zeichen `>` oder `<` im Text):
+- **Outgoing ►** — hier geht es aus diesem Track heraus in den referenzierten.
+- **Incoming ◄** — hier kommt dieser Track nach dem referenzierten herein.
+- **Other** — weder noch, ohne Symbol.
+
+Beim Setzen der Referenz ist in der ersten Trackhälfte Incoming vorgewählt, in der zweiten Outgoing. Das Symbol wird vor den Text gezeichnet, es gehört nicht zum Content. Die Richtung bestimmt, unter welcher Rubrik der Partner im Empfehlungs-Tab „References" steht.
 
 ## 9. Settings-Panel
 

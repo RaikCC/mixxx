@@ -1186,6 +1186,81 @@ bleibt), `toolbar.xml`, Stylesheets.
 **Vielleicht später:** ein Schloss in der Kopfzeile, das den Ausgangs-Track
 festhält; weitere Reiter (Breakdown-Tausch, Vocal-Overlays), dort evtl. CLAP alt.
 
+### Engine/Library/Skin: Referenz-Hotcues und Tab „References" (2026-12-28)
+
+Branch `feat/reference-hotcues`. Drei Dinge, die zusammengehören: ein eigener
+Satz Hotcues **je Track-Paar**, eine echte **Richtung** an ETA Notes mit
+Track-Bezug, und ein fünfter Tab im Empfehlungs-Panel, der alle Tracks zeigt,
+die mit dem laufenden verbunden sind.
+
+**Regeln (mit Raik festgelegt, nicht ohne Absprache ändern):**
+
+- **8 Pads je Track und Partner:** 8 in A für B und 8 in B für A. Partner ist
+  der Track auf dem anderen sichtbaren Deck (1↔2, 3↔4). Ohne Partner sind die
+  Pads dunkel und tun nichts.
+- **Ein Satz ist sichtbar, nie beide:** Pads, Hotcue-Knöpfe, Waveform und
+  Übersicht zeigen den Satz, mit dem das Deck gerade arbeitet (`HotcueBank`).
+- **Automatik:** Hat das Paar auf einem der beiden Tracks auch nur einen
+  Referenz-Hotcue, schalten beim Laden **beide** Decks um, ebenso beim Setzen
+  des ersten. Ein Paar ohne schaltet beide zurück. Von Hand geht es je Deck
+  unabhängig: HOT CUE = normal, Shift+HOT CUE (Pad-Mode 5) = Referenz.
+- **Knopf REF** rechts neben den Hotcues: grau = keine, weiß = vorhanden,
+  pink = aktiv. Klick schaltet um. Am Controller blinkt dafür nichts.
+- **Richtung einer Note:** Outgoing (►, aus diesem Track heraus), Incoming (◄, in
+  diesen Track hinein) oder Other. Neue Notes: erste Trackhälfte Incoming, zweite
+  Outgoing. Das Symbol wird gezeichnet und steht nicht mehr im Text; früher war
+  es das erste Zeichen `>` oder `<`.
+- **Tab „References (n)":** IN = kann auf den Track folgen, MISC, OUT = kann davor
+  laufen. Eine Note auf einem der beiden Tracks genügt. Paare nur mit
+  Referenz-Hotcues oder nur mit Text stehen unter MISC. n zählt jeden Track
+  einmal. Kein Tempo-Filter. Ausgang ist der laufende Track, läuft nichts, der
+  **zuletzt geladene** (anders als in den anderen Tabs).
+- **Reference Note:** ein Text je Track, Partner und Rubrik, per Doppelklick in der
+  Liste zu bearbeiten. Die ETA-Texte stehen dort absichtlich nicht. Fällt eine
+  Rubrik weg, rückt ihr Text zu MISC; es verschwindet keiner.
+- **Laden aus dem Tab** stellt das Deck auf den frühesten Referenz-Hotcue, sonst
+  wie beim normalen Laden.
+
+**Umsetzung:**
+
+- **Persistenz:** Migration **v43** (`min_compatible="3"`): Spalte
+  `track_notes.direction`, Tabellen `track_reference_cues` (wie `cues`, plus
+  `ref_track_id`) und `track_reference_texts`. Eigene Tabelle statt einer Spalte
+  in `cues`, damit eine ältere Version die Referenz-Hotcues nicht für normale hält.
+- `Track` hält die Referenz-Cues in einer eigenen Liste; sie folgen einer
+  Raster-Korrektur wie die normalen.
+- `CueControl` hat je Deck: `reference_hotcues` (0/1, umschaltbar),
+  `reference_hotcues_toggle` (für den Knopf im Skin), `reference_partner` (Track-ID
+  oder −1), `reference_hotcues_available`, `reference_hotcues_status` (0 keine,
+  1 vorhanden, 2 aktiv). Der Knopf braucht das eigene `_toggle`, weil ein
+  `WPushButton` mit drei Zuständen sonst auch 2 in den Schalter schriebe.
+  **Falle:** Ein `ControlObject` meldet seinem Besitzer nicht, was der Besitzer
+  selbst setzt; deshalb ruft der Toggle `slotHotcueBankChanged()` direkt auf.
+- `ReferenceHotcues` (gehört dem `PlayerManager`) kennt die Paare und schaltet um.
+- **F2 gibt es in der Liste nicht:** Die Taste liegt auf `rate_perm_up` und kommt
+  nie bei der Liste an.
+- **Controller** (`~/mixxx-controllers`, eigenes Repo): Pad-Mode 5 ist jetzt der
+  Referenz-Satz, die Tonhöhen-Pads samt Bereichswahl sind weg. `91 0F 7F` /
+  `91 13 7F` (Deck B: `92`) schalten Pad-Mode und LED am Gerät um, ohne Echo und
+  ohne Abfrage; das Skript merkt sich den Stand und stellt beim Start beide Seiten
+  auf HOT CUE. Mit einer Version ohne die neuen Controls sind die Pads in Mode 5
+  normale Hotcues.
+- **Einmalige Umstellung der Daten:** `~/mixxx-drag-crash/referenz-migration.py`
+  (nicht im Repo) setzt die Richtungen der alten Notes, nimmt die Pfeile aus den
+  Texten und zieht zwei Hotcues um.
+
+**Dateien:** `src/track/hotcuebank.h`, `src/mixer/referencehotcues.{h,cpp}`,
+`src/library/dao/referencesdao.{h,cpp}`,
+`src/library/recommendations/references.{h,cpp}`, Tests
+`src/test/referencehotcues_test.cpp`. Angefasst: `cue`, `note`, `track`,
+`cuedao`, `notesdao`, `trackdao`, `trackcollection`, `cuecontrol`,
+`playermanager`, `waveformrendermarkbase`, `waveformwidgetrenderer`,
+`waveformrendernotes`, `woverview`, `whotcuebutton`, `wnotemenupopup`,
+`recommendationworker`, `recommendationservice`, `recommendationmodel`,
+`wrecommendationpanel`, `wrecommendationtableview`, `tooltips.cpp`,
+`mixxxdb.cpp`, `schema.xml`, LateNight `row_5_transportLoopJump.xml` und
+Stylesheets.
+
 ### Dev-only (nicht feature-relevant)
 
 - **WSL-Guard** in `CMakeLists.txt` (~Z. 212): Upstreams `FATAL_ERROR` bei
@@ -1275,7 +1350,7 @@ ninja -j6 mixxx-test && ./mixxx-test    # -j6: volle Parallelität → OOM
 - DB/Settings unter `~/.mixxx/` (`mixxxdb.sqlite`, `mixxx.cfg` mit `[EtaNotes]`).
   Erster Fork-Start migriert eine ältere DB automatisch auf den aktuellen Stand
   (v39 → v40 `track_notes`, v40 → v41 `downbeat_position`,
-  v41 → v42 `track_phrases`).
+  v41 → v42 `track_phrases`, v42 → v43 Referenzen zwischen Tracks).
 - Headless-Tests: `QT_QPA_PLATFORM=offscreen ./mixxx-test --gtest_filter=…`,
   komplett: `QT_QPA_PLATFORM=offscreen ctest --output-on-failure` (~20 min,
   1232 Tests).
