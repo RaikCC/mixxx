@@ -120,18 +120,16 @@ class StemControlFixture : public BaseSignalPathTest,
                         TrackPointer pNewTrack) { pLoadedTrack = pNewTrack; });
         BaseSignalPathTest::loadTrack(pDeck, pTrack);
 
-        for (int i = 0; i < 10000; ++i) {
-            if (pLoadedTrack == pTrack) {
-                break;
-            }
-            int maxtime = 1; // ms
-            QCoreApplication::processEvents(QEventLoop::WaitForMoreEvents, maxtime);
-            // 1 ms for waiting 10 s at max
-        }
+        // BaseSignalPathTest::loadTrack() returns immediately if the deck still
+        // holds the previous track, so this is where the loading is awaited.
+        // Note: QCoreApplication::processEvents() with a maxtime does not wait
+        // for events, it returns as soon as there are none left.
+        const bool loaded = QTest::qWaitFor(
+                [&pLoadedTrack, &pTrack] { return pLoadedTrack == pTrack; },
+                10000); // ms
         QObject::disconnect(connection);
-        if (pLoadedTrack != pTrack) {
-            qWarning() << "Timeout: failed loading track" << pTrack->getLocation();
-        }
+        ASSERT_TRUE(loaded) << "Timeout: failed loading track "
+                            << pTrack->getLocation().toStdString();
     }
 
     std::unique_ptr<PollingControlProxy> m_pPlay;

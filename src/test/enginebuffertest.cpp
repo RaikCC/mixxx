@@ -3,11 +3,13 @@
 #include <gmock/gmock.h>
 #include <gtest/gtest.h>
 
+#include <QSemaphore>
 #include <QString>
 #include <QTest>
 #include <QtDebug>
 
 #include "control/controlobject.h"
+#include "control/controlproxy.h"
 #include "engine/controls/ratecontrol.h"
 #include "engine/defs_keylock.h"
 #include "mixer/basetrackplayer.h"
@@ -27,6 +29,8 @@ const QString kAppGroup = QStringLiteral("[App]");
 class EngineBufferTest : public MockedEngineBackendTest {};
 
 class EngineBufferE2ETest : public SignalPathTest {};
+
+class EngineBufferTeardownTest : public BaseSignalPathTest {};
 
 TEST_F(EngineBufferTest, DisableKeylockResetsPitch) {
     // To prevent one-slider users from getting stuck on a key,
@@ -590,4 +594,32 @@ TEST_F(EngineBufferTest, RatePermTest) {
     ProcessBuffer();
     ControlObject::set(ConfigKey(m_sGroup1, "rate_perm_up_small"), 0);
     EXPECT_EQ(1.06, m_pChannel1->getEngineBuffer()->m_speed_old);
+}
+
+// Mixxx may be closed while a deck is still loading a track. The thread of the
+// CachingReader then finishes the loading while the engine is being destroyed,
+// and everything it calls must still exist.
+TEST_F(EngineBufferTeardownTest, DestroyWhileLoadingTrack) {
+    // Hold up the reader thread right in the middle of
+    // EngineBuffer::slotTrackLoaded().
+    QSemaphore loading;
+    ControlProxy trackSamples(m_sGroup1, QStringLiteral("track_samples"));
+    trackSamples.connectValueChanged(
+            &trackSamples,
+            [&loading](double) {
+                loading.release();
+                QTest::qSleep(500); // ms
+            },
+            Qt::DirectConnection);
+
+    m_pMixerDeck1->slotLoadTrack(
+            Track::newTemporary(getTestDir().filePath(QStringLiteral("sine-30.wav"))),
+#ifdef __STEM__
+            mixxx::StemChannelSelection(),
+#endif
+            false);
+    ProcessBuffer(); // wakes the reader thread
+    ASSERT_TRUE(loading.tryAcquire(1, 10000)); // ms
+
+    destroyEngine();
 }
