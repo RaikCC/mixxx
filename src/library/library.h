@@ -4,6 +4,7 @@
 #include <QList>
 #include <QObject>
 #include <QPointer>
+#include <memory>
 
 #include "analyzer/trackanalysisscheduler.h"
 #include "library/library_decl.h"
@@ -32,11 +33,15 @@ class TrackCollectionManager;
 class WSearchLineEdit;
 class WLibrarySidebar;
 class WLibrary;
+class WRecommendationPanel;
 class QAbstractItemModel;
 
 #ifdef __ENGINEPRIME__
 namespace mixxx {
 class LibraryExporter;
+namespace recommendations {
+class RecommendationService;
+} // namespace recommendations
 } // namespace mixxx
 #endif
 
@@ -130,6 +135,11 @@ class Library: public QObject {
     void slotSaveCurrentViewState() const;
     void slotRestoreCurrentViewState() const;
 
+    mixxx::recommendations::RecommendationService* recommendationService() const {
+        return m_pRecommendationService.get();
+    }
+    void bindRecommendationPanel(WRecommendationPanel* pPanel);
+
   signals:
     void showTrackModel(QAbstractItemModel* model, bool restoreState = true);
     void switchToView(const QString& view);
@@ -181,6 +191,8 @@ class Library: public QObject {
 
     parented_ptr<SidebarModel> m_pSidebarModel;
     parented_ptr<LibraryControl> m_pLibraryControl;
+    std::unique_ptr<mixxx::recommendations::RecommendationService>
+            m_pRecommendationService;
 
     QList<LibraryFeature*> m_features;
     const static QString m_sTrackViewName;

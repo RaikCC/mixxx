@@ -36,6 +36,7 @@
 #include "widget/wbasewidget.h"
 #include "widget/wbattery.h"
 #include "widget/wphrasetimeline.h"
+#include "widget/wrecommendationpanel.h"
 #include "widget/wbeatspinbox.h"
 #include "widget/wcombobox.h"
 #include "widget/wcoverart.h"
@@ -640,6 +641,8 @@ QList<QWidget*> LegacySkinParser::parseNode(const QDomElement& node) {
         result = wrapWidget(parseBattery(node));
     } else if (nodeName == "PhraseTimeline") {
         result = wrapWidget(parsePhraseTimeline(node));
+    } else if (nodeName == "Recommendations") {
+        result = wrapWidget(parseRecommendations(node));
     } else if (nodeName == "SetVariable") {
         m_pContext->updateVariable(node);
     } else if (nodeName == "Scrollable") {
@@ -1379,6 +1382,17 @@ QWidget* LegacySkinParser::parsePhraseTimeline(const QDomElement& node) {
     p->installEventFilter(m_pKeyboard);
     p->installEventFilter(m_pControllerManager->getControllerLearningEventFilter());
     return p;
+}
+
+QWidget* LegacySkinParser::parseRecommendations(const QDomElement& node) {
+    auto* pPanel = new WRecommendationPanel(
+            m_pParent, m_pConfig, m_pLibrary->recommendationService());
+    // On the list: a table view takes most keys for itself.
+    pPanel->listWidget()->installEventFilter(m_pKeyboard);
+    pPanel->installEventFilter(m_pControllerManager->getControllerLearningEventFilter());
+    m_pLibrary->bindRecommendationPanel(pPanel);
+    commonWidgetSetup(node, pPanel, false);
+    return pPanel;
 }
 
 QWidget* LegacySkinParser::parseRecordingDuration(const QDomElement& node) {

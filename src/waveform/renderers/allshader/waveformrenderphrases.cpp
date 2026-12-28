@@ -9,6 +9,7 @@
 #include <cmath>
 
 #include "control/pollingcontrolproxy.h"
+#include "library/recommendations/phraseatlasindex.h"
 #include "rendergraph/context.h"
 #include "rendergraph/geometry.h"
 #include "rendergraph/geometrynode.h"
@@ -238,13 +239,18 @@ void WaveformRenderPhrases::updateFrame(const TrackPointer& pTrack, bool editMod
     const PhraseAlignmentSnapshot::Snapshot& alignment = PhraseAlignmentSnapshot::get();
     const float pulse = PhraseAlignmentSnapshot::pulse();
 
+    const TrackId trackId = pTrack->getId();
     int slotIndex = 0;
     for (const auto& pPhrase : phrases) {
         const mixxx::PhraseType type = pPhrase->getType();
         const int beats = PhraseStyle::beatCount(pBeats, *pPhrase);
+        // Not in the atlas (anymore): the recommendations cannot use it.
+        const QString mark = PhraseAtlasIndex::isMissing(trackId, *pPhrase)
+                ? QStringLiteral("! ")
+                : QString();
         LabelSlot& slot = ensureLabelSlot(slotIndex++,
-                PhraseStyle::label(type, beats),
-                PhraseStyle::shortLabel(type, beats),
+                mark + PhraseStyle::label(type, beats),
+                mark + PhraseStyle::shortLabel(type, beats),
                 mixxx::phraseTypeRgb(type),
                 devicePixelRatio);
 

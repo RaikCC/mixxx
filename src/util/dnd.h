@@ -25,6 +25,12 @@ class DragAndDropHelper final {
             bool stopOnFirstMatch,
             bool acceptPlaylists);
 
+    /// Whether a track may be loaded to this player now: it is not playing,
+    /// or the settings allow interrupting it.
+    static bool allowLoadToPlayer(
+            const QString& group,
+            UserSettingsPointer pConfig);
+
     static bool allowDeckCloneAttempt(
             const QDropEvent& event,
             const QString& group);

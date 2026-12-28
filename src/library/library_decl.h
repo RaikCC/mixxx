@@ -17,6 +17,9 @@ enum class FocusWidget {
     Dialog,
     SearchRelatedMenu,
     Unknown, // Unknown skin widget or unknown window
+    // Fork: the list of WRecommendationPanel. Behind Unknown, so the numbers
+    // controller mappings know from [Library],focused_widget stay the same.
+    Recommendations,
     Count    // Used for setting the number of PushButton states of
              // m_pFocusedWidget in librarycontrol.cpp
 };

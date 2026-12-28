@@ -1016,6 +1016,72 @@ Phrase hat ihren eigenen Anfang und ihre eigene Länge, es gibt kein Raster.
   `src/test/trackdao_test.cpp`, `res/skins/LateNight/toolbar.xml`,
   `CMakeLists.txt`.
 
+### Library/Skin: Empfehlungs-Panel (2026-12-28)
+
+Branch `feat/phrase-recommendations`. Rechts neben der Track-Tabelle (nur
+LateNight) ein Panel mit Reitern; bisher einer, **„Outro → Intro"**: welche
+Intros anderer Tracks klanglich zum Outro des laufenden Tracks passen. Knopf
+**MATCH** in der Toolbar (`[Skin],show_recommendations`, wird gespeichert).
+Grundlage ist der **Phrasen-Atlas** (`~/phrasen-atlas/phrasen.db`, geschrieben
+von `atlas.py`, hier nur gelesen), Pfad auf der Einstellungsseite „Phrases"
+(`[Phrases],AtlasPath`, leer = Standard). Fehlt er, steht das im Panel.
+
+**Regeln (mit Raik festgelegt, nicht ohne Absprache ändern):**
+
+- Aneinandergrenzende Phrasen gleichen Typs (Lücke unter einem Beat) sind ein
+  Block. Je Outro-Block eine Gruppe, je Intro-Block eines Kandidaten eine Zeile.
+  Ohne Outro gilt der letzte Groove-Block, orange beschriftet.
+- Jede Phrase des einen Blocks gegen jede des anderen, das beste Paar zählt.
+  Welches, steht im Tooltip. MERT (`mert2`) und CLAP neu (`clap2`) je 50 %, nur
+  das Signal `master`; CLAP alt ist hier absichtlich nicht dabei.
+- Angezeigt wird der **Prozentrang** unter allen Outro/Intro-Paaren
+  verschiedener Tracks, nach Abzug des Durchschnittsklangs je Modell. Die rohen
+  Ähnlichkeiten taugen nicht zur Anzeige (zwei beliebige Phrasen: ~0,8–0,9).
+  Grün, wenn beide Modelle mindestens 95 % geben.
+- Ausgang ist der spielende Sync-Leader, sonst das lauteste Deck (`PlayerInfo`).
+  Spielt nichts, bleibt der letzte Ausgang.
+- Tempo-Filter (±/+/−, Standard 6 %) und Abweichung gegen das laufende oder das
+  Original-Tempo.
+- **Laden aus dieser Liste** (Load-Tasten, Doppelklick, Ziehen) stellt das Deck
+  auf den Anfang des Intro-Blocks, per `phrase_goto`, sobald der Track da ist.
+  Laden aus der Library bleibt unverändert; ein solches Laden verwirft einen
+  noch ausstehenden Sprung.
+- Daumen gelten für genau einen Ausgangs- plus einen Intro-Block und liegen in
+  `phrase_thumbs.json` neben der Mixxx-DB (kein Schema-Eingriff). Runter:
+  ausgegraut ans Ende. Blöcke werden an der Überlappung wiedererkannt, eine
+  Raster-Korrektur verliert sie nicht.
+- **Dial:** Das Panel ist die Station nach der Track-Tabelle. Mit Fokus dort
+  nehmen Load-Tasten und `[Library],MoveVertical` die Liste
+  (`FocusWidget::Recommendations`, Wert 8, hinter `Unknown`, damit die alten
+  Nummern von `[Library],focused_widget` bleiben). Wird das Panel mit Fokus
+  ausgeblendet, geht der Fokus auf die Seitenleiste; dafür blendet es sich
+  selbst ein und aus statt über eine `<Connection>` im Skin.
+- **`!` vor dem Typ** in der großen Waveform: Der Atlas hat zu Track, Anfang und
+  Ende keinen Vektor beider Modelle, auch sofort nach dem Verschieben.
+
+**Abspielen hat Vorrang:** Lesen und Rechnen laufen in einem eigenen Thread mit
+`QThread::IdlePriority` (unter Linux `SCHED_IDLE`). Alle Outro- mal
+Intro-Phrasen werden einmal beim Start verglichen (183 × 113 in rund 0,16 s auf
+dem G9), danach ist ein Trackwechsel nur Nachschlagen. Neu gerechnet wird, wenn
+sich die Menge der Phrasen oder die Atlas-Datei ändert (alle 5 s geprüft, erst
+15 s nach dem letzten Schreiben gelesen). Der Pitchfader ändert nur Filter und
+Prozente.
+
+**Dateien:** `src/library/recommendations/` (`phraseblocks` Blöcke und Filter,
+`phraseatlas` Datei, Vektoren, Rangtabelle, `phrasethumbs`, `phraseatlasindex`
+für das `!`, `recommendationworker` Thread, `recommendationservice`
+Ausgang/Laden, `recommendationmodel` Zeilen),
+`src/widget/wrecommendationpanel.{h,cpp}`,
+`src/widget/wrecommendationtableview.{h,cpp}`, Skin-Knoten `<Recommendations>`,
+Tests `src/test/recommendations_test.cpp`. Angefasst: `library`,
+`librarycontrol`, `library_decl.h`, `legacyskinparser`, `skincontrols`,
+`util/dnd` (`allowLoadToPlayer()` ist jetzt öffentlich), LateNight
+`library.xml` (eigener Splitter, damit `librarySidebar_splitsize` gültig
+bleibt), `toolbar.xml`, Stylesheets.
+
+**Vielleicht später:** ein Schloss in der Kopfzeile, das den Ausgangs-Track
+festhält; weitere Reiter (Breakdown-Tausch, Vocal-Overlays), dort evtl. CLAP alt.
+
 ### Dev-only (nicht feature-relevant)
 
 - **WSL-Guard** in `CMakeLists.txt` (~Z. 212): Upstreams `FATAL_ERROR` bei

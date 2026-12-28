@@ -4,6 +4,7 @@
 #include "preferences/usersettings.h"
 
 class QDoubleSpinBox;
+class QLineEdit;
 class QSpinBox;
 
 /// Preferences page for the phrases feature (src/track/phrase.h). It edits the
@@ -28,4 +29,5 @@ class DlgPrefPhrases : public DlgPreferencePage {
     QSpinBox* m_pTimelineHeight{};
     QDoubleSpinBox* m_pTimelineSecondWidth{};
     QSpinBox* m_pSnapWindow{};
+    QLineEdit* m_pAtlasPath{};
 };

@@ -1,0 +1,90 @@
+#pragma once
+
+#include <QHash>
+#include <QList>
+#include <QString>
+#include <optional>
+
+#include "track/phrase.h"
+
+namespace mixxx {
+namespace recommendations {
+
+/// One phrase as the recommendations need it: a plain value that can be
+/// handed to the worker thread, unlike Phrase, which is a QObject.
+struct PhraseSpan {
+    PhraseType type{PhraseType::Intro};
+    double startFrame{0.0};
+    double endFrame{0.0};
+};
+
+/// Adjoining phrases of one type, e.g. the three phrases of a long outro.
+/// They are one intro or outro to the DJ and are recommended as one.
+struct PhraseBlock {
+    PhraseType type{PhraseType::Intro};
+    /// The number of the first phrase among all phrases of this type in the
+    /// track, from 1: what "Outro 3" in the tooltip counts.
+    int firstNumber{1};
+    QList<PhraseSpan> phrases;
+
+    double startFrame() const {
+        return phrases.isEmpty() ? 0.0 : phrases.first().startFrame;
+    }
+    double endFrame() const {
+        return phrases.isEmpty() ? 0.0 : phrases.last().endFrame;
+    }
+};
+
+/// The blocks of phrases of `type`, in track order. Two phrases belong to the
+/// same block if no other phrase is between them and the gap is less than one
+/// beat (`framesPerBeat`; 0 if unknown, then only a gap of zero counts).
+QList<PhraseBlock> buildPhraseBlocks(
+        QList<PhraseSpan> phrases, PhraseType type, double framesPerBeat);
+
+struct SourceBlocks {
+    QList<PhraseBlock> blocks;
+    /// The track has no outro; the only block is its last groove.
+    bool isGrooveFallback{false};
+};
+
+/// Where one can mix out of a track: every outro block, or, without an outro,
+/// the last groove block.
+SourceBlocks buildSourceBlocks(const QList<PhraseSpan>& phrases, double framesPerBeat);
+
+/// The identity of a phrase in the atlas. The atlas stores whole frames,
+/// rounded like Python's round().
+struct PhraseKey {
+    int trackId{-1};
+    qint64 startFrame{0};
+    qint64 endFrame{0};
+
+    static PhraseKey fromFrames(int trackId, double startFrame, double endFrame);
+
+    friend bool operator==(const PhraseKey& a, const PhraseKey& b) {
+        return a.trackId == b.trackId && a.startFrame == b.startFrame &&
+                a.endFrame == b.endFrame;
+    }
+};
+
+inline size_t qHash(const PhraseKey& key, size_t seed = 0) {
+    return qHashMulti(seed, key.trackId, key.startFrame, key.endFrame);
+}
+
+/// The tempo of a candidate relative to the source, in percent: +2.0 means the
+/// candidate is 2 % faster. Nothing if one of the two is unknown.
+std::optional<double> tempoDeviationPercent(double candidateBpm, double sourceBpm);
+
+enum class TempoFilterMode {
+    Both = 0,
+    FasterOnly = 1,
+    SlowerOnly = 2,
+};
+
+/// Whether a candidate passes the tempo filter. An unknown deviation passes:
+/// the filter must not hide what it cannot judge.
+bool passesTempoFilter(std::optional<double> deviationPercent,
+        TempoFilterMode mode,
+        double limitPercent);
+
+} // namespace recommendations
+} // namespace mixxx

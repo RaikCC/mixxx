@@ -156,6 +156,16 @@
             <SetVariable name="ConfigKey">[Skin],snap_phrases</SetVariable>
           </Template>
 
+          <!-- The panel beside the track table, see library.xml -->
+          <Template src="skins:LateNight/controls/button_2state.xml">
+            <SetVariable name="TooltipId">show_recommendations</SetVariable>
+            <SetVariable name="ObjectName">GuiToggleButton</SetVariable>
+            <SetVariable name="Size">50f,20f</SetVariable>
+            <SetVariable name="state_0_text">MATCH</SetVariable>
+            <SetVariable name="state_1_text">MATCH</SetVariable>
+            <SetVariable name="ConfigKey">[Skin],show_recommendations</SetVariable>
+          </Template>
+
         </Children>
       </WidgetGroup><!-- Phrases -->
 

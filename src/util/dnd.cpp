@@ -67,41 +67,6 @@ QList<mixxx::FileInfo> dropEventFiles(
             acceptPlaylists);
 }
 
-// Allow loading to a player if the player isn't playing
-// or the settings allow interrupting a playing player.
-bool allowLoadToPlayer(
-        const QString& group,
-        UserSettingsPointer pConfig) {
-    // Always allow loads to preview decks
-    if (PlayerManager::isPreviewDeckGroup(group)) {
-        return true;
-    }
-
-    // Allow if deck is not playing
-    if (ControlObject::get(ConfigKey(group, "play")) <= 0.0) {
-        return true;
-    }
-
-    bool allowLoadTrackIntoPlayingDeck = false;
-    if (pConfig->exists(kConfigKeyLoadWhenDeckPlaying)) {
-        int loadWhenDeckPlaying =
-                pConfig->getValueString(kConfigKeyLoadWhenDeckPlaying).toInt();
-        switch (static_cast<LoadWhenDeckPlaying>(loadWhenDeckPlaying)) {
-        case LoadWhenDeckPlaying::Allow:
-        case LoadWhenDeckPlaying::AllowButStopDeck:
-            allowLoadTrackIntoPlayingDeck = true;
-            break;
-        case LoadWhenDeckPlaying::Reject:
-            break;
-        }
-    } else {
-        // support older version of this flag
-        allowLoadTrackIntoPlayingDeck =
-                pConfig->getValue<bool>(kConfigKeyAllowTrackLoadToPlayingDeck);
-    }
-    return allowLoadTrackIntoPlayingDeck;
-}
-
 // Helper function for DragAndDropHelper::mousePressed and DragAndDropHelper::mouseMoveInitiatesDrag
 bool mouseMoveInitiatesDragHelper(QMouseEvent* pEvent, bool isPress) {
     if (pEvent->buttons() != Qt::LeftButton) {
@@ -270,6 +235,42 @@ QDrag* DragAndDropHelper::dragTrack(
     QList<QUrl> trackUrls;
     trackUrls.append(pTrack->getFileInfo().toQUrl());
     return dragUrls(trackUrls, pDragSource, sourceIdentifier);
+}
+
+//static
+// Allow loading to a player if the player isn't playing
+// or the settings allow interrupting a playing player.
+bool DragAndDropHelper::allowLoadToPlayer(
+        const QString& group,
+        UserSettingsPointer pConfig) {
+    // Always allow loads to preview decks
+    if (PlayerManager::isPreviewDeckGroup(group)) {
+        return true;
+    }
+
+    // Allow if deck is not playing
+    if (ControlObject::get(ConfigKey(group, "play")) <= 0.0) {
+        return true;
+    }
+
+    bool allowLoadTrackIntoPlayingDeck = false;
+    if (pConfig->exists(kConfigKeyLoadWhenDeckPlaying)) {
+        int loadWhenDeckPlaying =
+                pConfig->getValueString(kConfigKeyLoadWhenDeckPlaying).toInt();
+        switch (static_cast<LoadWhenDeckPlaying>(loadWhenDeckPlaying)) {
+        case LoadWhenDeckPlaying::Allow:
+        case LoadWhenDeckPlaying::AllowButStopDeck:
+            allowLoadTrackIntoPlayingDeck = true;
+            break;
+        case LoadWhenDeckPlaying::Reject:
+            break;
+        }
+    } else {
+        // support older version of this flag
+        allowLoadTrackIntoPlayingDeck =
+                pConfig->getValue<bool>(kConfigKeyAllowTrackLoadToPlayingDeck);
+    }
+    return allowLoadTrackIntoPlayingDeck;
 }
 
 //static

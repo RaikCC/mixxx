@@ -506,6 +506,14 @@ void Tooltips::addStandardTooltips() {
             << tr("The whole of both tracks is taken into account, not only "
                   "what is on screen.");
 
+    add("show_recommendations")
+            << tr("Show Recommendations")
+            << tr("Shows or hides the recommendations beside the track table: "
+                  "tracks whose intro matches the outro of the track that is "
+                  "playing.")
+            << tr("Loading a track from there puts the deck at the start of "
+                  "that intro.");
+
     add("phrase_timeline")
             << tr("Phrase Timeline")
             << tr("The phrases of all decks, one row per deck. The line below "

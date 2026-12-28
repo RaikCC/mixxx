@@ -19,6 +19,7 @@
 #include "library/librarycontrol.h"
 #include "library/libraryfeature.h"
 #include "library/mixxxlibraryfeature.h"
+#include "library/recommendations/recommendationservice.h"
 #include "library/recording/recordingfeature.h"
 #include "library/rekordbox/rekordboxfeature.h"
 #include "library/rhythmbox/rhythmboxfeature.h"
@@ -38,6 +39,7 @@
 #include "util/sandbox.h"
 #include "widget/wlibrary.h"
 #include "widget/wlibrarysidebar.h"
+#include "widget/wrecommendationpanel.h"
 #include "widget/wsearchlineedit.h"
 #include "widget/wtracktableview.h"
 
@@ -269,9 +271,31 @@ Library::Library(
     m_editMetadataSelectedClick = m_pConfig->getValue(
             kEditMetadataSelectedClickConfigKey,
             kEditMetadataSelectedClickDefault);
+
+    m_pRecommendationService =
+            std::make_unique<mixxx::recommendations::RecommendationService>(
+                    this, pPlayerManager, m_pConfig, m_pDbConnectionPool);
 }
 
 Library::~Library() = default;
+
+void Library::bindRecommendationPanel(WRecommendationPanel* pPanel) {
+    m_pLibraryControl->bindRecommendationPanel(pPanel);
+    connect(pPanel,
+            &WRecommendationPanel::setLibraryFocus,
+            m_pLibraryControl,
+            &LibraryControl::setLibraryFocus);
+    connect(this,
+            &Library::setTrackTableFont,
+            pPanel,
+            &WRecommendationPanel::setTrackTableFont);
+    connect(this,
+            &Library::setTrackTableRowHeight,
+            pPanel,
+            &WRecommendationPanel::setTrackTableRowHeight);
+    pPanel->setTrackTableFont(m_trackTableFont);
+    pPanel->setTrackTableRowHeight(m_iTrackTableRowHeight);
+}
 
 TrackCollectionManager* Library::trackCollectionManager() const {
     // Cannot be implemented inline due to forward declarations

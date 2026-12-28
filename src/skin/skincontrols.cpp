@@ -55,6 +55,11 @@ SkinControls::SkinControls()
           // Phrase snap (see PhraseControl), remembered across restarts.
           m_snapPhrases(ConfigKey(kSkinGroup, QStringLiteral("snap_phrases")),
                   true,
+                  false),
+          // The panel beside the track table (WRecommendationPanel).
+          m_showRecommendations(
+                  ConfigKey(kSkinGroup, QStringLiteral("show_recommendations")),
+                  true,
                   false) {
     m_showEffectRack.setButtonMode(mixxx::control::ButtonMode::Toggle);
     m_showLibraryCoverArt.setButtonMode(mixxx::control::ButtonMode::Toggle);
@@ -71,6 +76,7 @@ SkinControls::SkinControls()
     m_showPhrases.setButtonMode(mixxx::control::ButtonMode::Toggle);
     m_editPhrases.setButtonMode(mixxx::control::ButtonMode::Toggle);
     m_snapPhrases.setButtonMode(mixxx::control::ButtonMode::Toggle);
+    m_showRecommendations.setButtonMode(mixxx::control::ButtonMode::Toggle);
 
     // Editing invisible phrases makes no sense: switching the edit mode on
     // shows them, hiding them ends the edit mode. valueChanged() is only

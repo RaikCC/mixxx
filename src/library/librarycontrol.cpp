@@ -17,6 +17,7 @@
 #include "util/cmdlineargs.h"
 #include "widget/wlibrary.h"
 #include "widget/wlibrarysidebar.h"
+#include "widget/wrecommendationpanel.h"
 #include "widget/wsearchlineedit.h"
 #include "widget/wsearchrelatedtracksmenu.h"
 #include "widget/wtracktableview.h"
@@ -625,6 +626,27 @@ void LibraryControl::bindSearchboxWidget(WSearchLineEdit* pSearchbox) {
             &LibraryControl::searchboxWidgetDeleted);
 }
 
+void LibraryControl::bindRecommendationPanel(WRecommendationPanel* pPanel) {
+    if (m_pRecommendationPanel) {
+        disconnect(m_pRecommendationPanel, nullptr, this, nullptr);
+    }
+    m_pRecommendationPanel = pPanel;
+    connect(m_pRecommendationPanel,
+            &WRecommendationPanel::closing,
+            this,
+            [this]() {
+                m_pRecommendationPanel = nullptr;
+                m_loadFromRecommendations = false;
+            });
+}
+
+bool LibraryControl::loadsFromRecommendations() const {
+    // Not from a hidden list: the panel may be switched off while another
+    // window has the focus.
+    return m_loadFromRecommendations && m_pRecommendationPanel &&
+            m_pRecommendationPanel->isVisible();
+}
+
 void LibraryControl::libraryWidgetDeleted() {
     m_pLibraryWidget = nullptr;
 }
@@ -647,6 +669,14 @@ void LibraryControl::slotLoadSelectedTrackToGroup(
 #else
 void LibraryControl::slotLoadSelectedTrackToGroup(const QString& group, bool play) {
 #endif
+    if (loadsFromRecommendations()) {
+#ifdef __STEM__
+        m_pRecommendationPanel->loadSelectedTrackToGroup(group, stemMask, play);
+#else
+        m_pRecommendationPanel->loadSelectedTrackToGroup(group, play);
+#endif
+        return;
+    }
     if (!m_pLibraryWidget) {
         return;
     }
@@ -662,6 +692,10 @@ void LibraryControl::slotLoadSelectedTrackToGroup(const QString& group, bool pla
 }
 
 void LibraryControl::slotLoadSelectedIntoFirstStopped(double v) {
+    if (v > 0 && loadsFromRecommendations()) {
+        m_pRecommendationPanel->activateSelected();
+        return;
+    }
     if (!m_pLibraryWidget || v <= 0) {
         return;
     }
@@ -718,6 +752,10 @@ void LibraryControl::slotSelectPrevTrack(double v) {
 }
 
 void LibraryControl::slotSelectTrack(double v) {
+    if (v != 0 && loadsFromRecommendations()) {
+        m_pRecommendationPanel->moveSelection(static_cast<int>(v));
+        return;
+    }
     if (!m_pLibraryWidget || v == 0) {
         return;
     }
@@ -760,6 +798,9 @@ void LibraryControl::slotMoveVertical(double v) {
         // explanation on why this is useful.
         break;
     }
+    case FocusWidget::Recommendations:
+        // Wraps around as well, see WRecommendationTableView::moveCursor().
+        break;
     case FocusWidget::Dialog: {
         // For navigating dialogs map up/down to Tab/BackTab
         // Don't use Shift + Tab! (see moveFocus())
@@ -960,6 +1001,8 @@ FocusWidget LibraryControl::getFocusedWidget() {
         return FocusWidget::Sidebar;
     } else if (m_pLibraryWidget && m_pLibraryWidget->getActiveView()->hasFocus()) {
         return FocusWidget::TracksTable;
+    } else if (m_pRecommendationPanel && m_pRecommendationPanel->listHasFocus()) {
+        return FocusWidget::Recommendations;
     } else {
         // Unknown widget, for example Clear button in WSearcLineEdit,
         // some drop-down view, WBeatSpinBox or QLineEdit in WtrackTableView
@@ -998,6 +1041,11 @@ void LibraryControl::setLibraryFocus(FocusWidget newFocusWidget) {
         }
         m_pLibraryWidget->getActiveView()->setFocus();
         return;
+    case FocusWidget::Recommendations:
+        if (m_pRecommendationPanel && m_pRecommendationPanel->isVisible()) {
+            m_pRecommendationPanel->focusList();
+        }
+        return;
     case FocusWidget::None:
         // What could be the goal, what are the consequences of manually
         // removing focus from a widget?
@@ -1011,8 +1059,6 @@ void LibraryControl::setLibraryFocus(FocusWidget newFocusWidget) {
 }
 
 void LibraryControl::slotFocusedWidgetChanged(QWidget* oldW, QWidget* newW) {
-    Q_UNUSED(newW);
-
     // If one of the library widgets had focus store it so we can return to it,
     // for example when we finish editing a WBeatSizeSpinBox.
     if (m_pSearchbox && oldW == m_pSearchbox) {
@@ -1021,6 +1067,13 @@ void LibraryControl::slotFocusedWidgetChanged(QWidget* oldW, QWidget* newW) {
         m_prevFocusedWidget = FocusWidget::Sidebar;
     } else if (m_pLibraryWidget && oldW == m_pLibraryWidget->currentWidget()) {
         m_prevFocusedWidget = FocusWidget::TracksTable;
+    } else if (m_pRecommendationPanel && oldW &&
+            m_pRecommendationPanel->isAncestorOf(oldW)) {
+        m_prevFocusedWidget = FocusWidget::Recommendations;
+    }
+    if (newW) {
+        m_loadFromRecommendations = m_pRecommendationPanel &&
+                m_pRecommendationPanel->isAncestorOf(newW);
     }
     updateFocusedWidgetControls();
 }
@@ -1117,6 +1170,9 @@ void LibraryControl::slotGoToItem(double v) {
         }
         return;
     }
+    case FocusWidget::Recommendations:
+        m_pRecommendationPanel->activateSelected();
+        return;
     case FocusWidget::Dialog:
     case FocusWidget::SearchRelatedMenu: {
         // Press Space to click dialog buttons. In SearchRelatedMenu this toggles

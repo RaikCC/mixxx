@@ -106,15 +106,33 @@
                 </Children>
               </WidgetGroup><!-- LibSidebarContainer -->
 
-              <!-- Library Table-->
-              <Library>
-                <ShowButtonText>false</ShowButtonText>
-                <TrackTableBackgroundColorOpacity>0.175</TrackTableBackgroundColorOpacity>
-                <!-- Colors for the render modes of the Overview column -->
-                <!-- For the overview column we only set the signal color,
-                     other colors are the defaults. -->
-                <SignalColor><Variable name="SignalColor_12"/></SignalColor>
-              </Library>
+              <!-- Library table and recommendations. A splitter of its own, so
+                   the sizes stored for the sidebar stay valid. -->
+              <Splitter>
+                <ObjectName>LibraryRecommendationsSplitter</ObjectName>
+                <SizePolicy>me,me</SizePolicy>
+                <SplitSizes>1000,680</SplitSizes>
+                <SplitSizesConfigKey>[Skin],recommendations_splitsize</SplitSizesConfigKey>
+                <Collapsible>0,0</Collapsible>
+                <Children>
+
+                  <!-- Library Table-->
+                  <Library>
+                    <ShowButtonText>false</ShowButtonText>
+                    <TrackTableBackgroundColorOpacity>0.175</TrackTableBackgroundColorOpacity>
+                    <!-- Colors for the render modes of the Overview column -->
+                    <!-- For the overview column we only set the signal color,
+                         other colors are the defaults. -->
+                    <SignalColor><Variable name="SignalColor_12"/></SignalColor>
+                  </Library>
+
+                  <!-- Shows and hides itself with [Skin],show_recommendations -->
+                  <Recommendations>
+                    <ObjectName>Recommendations</ObjectName>
+                  </Recommendations>
+
+                </Children>
+              </Splitter>
 
             </Children>
           </Splitter><!-- LibrarySplitter -->

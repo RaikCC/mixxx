@@ -129,6 +129,7 @@ class LegacySkinParser : public QObject, public SkinParser {
     QWidget* parseLibrarySidebar(const QDomElement& node);
     QWidget* parseBattery(const QDomElement& node);
     QWidget* parsePhraseTimeline(const QDomElement& node);
+    QWidget* parseRecommendations(const QDomElement& node);
     QWidget* parseRecordingDuration(const QDomElement& node);
     QWidget* parseCoverArt(const QDomElement& node);
 

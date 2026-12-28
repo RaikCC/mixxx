@@ -16,6 +16,7 @@ class Library;
 class LibraryControl;
 class WLibrary;
 class WLibrarySidebar;
+class WRecommendationPanel;
 class WSearchLineEdit;
 class KeyboardEventFilter;
 
@@ -58,6 +59,7 @@ class LibraryControl : public QObject {
     void bindLibraryWidget(WLibrary* pLibrary, KeyboardEventFilter* pKeyboard);
     void bindSidebarWidget(WLibrarySidebar* pLibrarySidebar);
     void bindSearchboxWidget(WSearchLineEdit* pSearchbox);
+    void bindRecommendationPanel(WRecommendationPanel* pPanel);
     // Give the keyboard focus to one of the library widgets
     void setLibraryFocus(FocusWidget newFocusWidget);
     FocusWidget getFocusedWidget();
@@ -135,6 +137,8 @@ class LibraryControl : public QObject {
     void slotDecrementFontSize(double v);
 
   private:
+    bool loadsFromRecommendations() const;
+
     Library* m_pLibrary;
 
     // Simulate pressing a key on the keyboard
@@ -219,6 +223,10 @@ class LibraryControl : public QObject {
     WLibrary* m_pLibraryWidget;
     WLibrarySidebar* m_pSidebarWidget;
     WSearchLineEdit* m_pSearchbox;
+    WRecommendationPanel* m_pRecommendationPanel{nullptr};
+    /// The load buttons take the track from the recommendations: their list
+    /// has the focus, or had it when Mixxx lost the focus to another window.
+    bool m_loadFromRecommendations{false};
 
     // Other variables
     ControlProxy m_numDecks;

@@ -1,8 +1,12 @@
 #include "preferences/dialog/dlgprefphrases.h"
 
 #include <QDoubleSpinBox>
+#include <QFileDialog>
 #include <QFormLayout>
 #include <QGroupBox>
+#include <QHBoxLayout>
+#include <QLineEdit>
+#include <QPushButton>
 #include <QSpinBox>
 #include <QVBoxLayout>
 
@@ -55,6 +59,34 @@ DlgPrefPhrases::DlgPrefPhrases(QWidget* pParent, UserSettingsPointer pConfig)
     pSnapForm->addRow(tr("Snap window:"), m_pSnapWindow);
 
     pMainLayout->addWidget(pSnapGroup);
+
+    // --- the recommendations -------------------------------------------------
+    auto* pAtlasGroup = new QGroupBox(tr("Recommendations"), this);
+    auto* pAtlasForm = new QFormLayout(pAtlasGroup);
+    auto* pAtlasRow = new QHBoxLayout();
+
+    m_pAtlasPath = new QLineEdit(pAtlasGroup);
+    m_pAtlasPath->setPlaceholderText(PhraseSettings::defaultAtlasPath());
+    m_pAtlasPath->setToolTip(
+            tr("The database with the sound of all phrases. It is only read. "
+               "Phrases it does not contain have a \"!\" on the waveform."));
+    pAtlasRow->addWidget(m_pAtlasPath, 1);
+    auto* pBrowse = new QPushButton(tr("Browse"), pAtlasGroup);
+    pBrowse->setAutoDefault(false);
+    connect(pBrowse, &QPushButton::clicked, this, [this]() {
+        const QString path = QFileDialog::getOpenFileName(this,
+                tr("Choose the phrase atlas"),
+                m_pAtlasPath->text().isEmpty() ? PhraseSettings::defaultAtlasPath()
+                                               : m_pAtlasPath->text(),
+                tr("Databases (*.db *.sqlite);;All files (*)"));
+        if (!path.isEmpty()) {
+            m_pAtlasPath->setText(path);
+        }
+    });
+    pAtlasRow->addWidget(pBrowse);
+    pAtlasForm->addRow(tr("Phrase atlas:"), pAtlasRow);
+
+    pMainLayout->addWidget(pAtlasGroup);
     pMainLayout->addStretch(1);
 
     slotUpdate();
@@ -64,6 +96,7 @@ void DlgPrefPhrases::slotUpdate() {
     m_pTimelineHeight->setValue(PhraseSettings::timelineHeight(m_pConfig));
     m_pTimelineSecondWidth->setValue(PhraseSettings::timelineSecondWidth(m_pConfig));
     m_pSnapWindow->setValue(static_cast<int>(PhraseSettings::snapWindowMs(m_pConfig)));
+    m_pAtlasPath->setText(m_pConfig->getValueString(PhraseSettings::kAtlasPathKey));
 }
 
 void DlgPrefPhrases::slotApply() {
@@ -72,10 +105,12 @@ void DlgPrefPhrases::slotApply() {
             m_pTimelineSecondWidth->value());
     m_pConfig->setValue(PhraseSettings::kSnapWindowMsKey,
             static_cast<double>(m_pSnapWindow->value()));
+    m_pConfig->setValue(PhraseSettings::kAtlasPathKey, m_pAtlasPath->text().trimmed());
 }
 
 void DlgPrefPhrases::slotResetToDefaults() {
     m_pTimelineHeight->setValue(PhraseSettings::kDefaultTimelineHeight);
     m_pTimelineSecondWidth->setValue(PhraseSettings::kDefaultTimelineSecondWidth);
     m_pSnapWindow->setValue(static_cast<int>(PhraseSettings::kDefaultSnapWindowMs));
+    m_pAtlasPath->clear();
 }

@@ -23,4 +23,5 @@ class SkinControls {
     ControlPushButton m_showPhrases;
     ControlPushButton m_editPhrases;
     ControlPushButton m_snapPhrases;
+    ControlPushButton m_showRecommendations;
 };

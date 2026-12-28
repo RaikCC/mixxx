@@ -1355,6 +1355,13 @@ add_library(
   src/library/dao/cuedao.cpp
   src/library/dao/notesdao.cpp
   src/library/dao/phrasesdao.cpp
+  src/library/recommendations/phraseatlas.cpp
+  src/library/recommendations/phraseatlasindex.cpp
+  src/library/recommendations/phraseblocks.cpp
+  src/library/recommendations/phrasethumbs.cpp
+  src/library/recommendations/recommendationmodel.cpp
+  src/library/recommendations/recommendationservice.cpp
+  src/library/recommendations/recommendationworker.cpp
   src/library/dao/directorydao.cpp
   src/library/dao/libraryhashdao.cpp
   src/library/dao/playlistdao.cpp
@@ -1706,6 +1713,8 @@ add_library(
   src/widget/wbasewidget.cpp
   src/widget/wbattery.cpp
   src/widget/wphrasetimeline.cpp
+  src/widget/wrecommendationpanel.cpp
+  src/widget/wrecommendationtableview.cpp
   src/widget/wbeatspinbox.cpp
   src/widget/wcollapsiblegroupbox.cpp
   src/widget/wcolorpicker.cpp
@@ -2823,6 +2832,7 @@ if(BUILD_TESTING)
     src/test/phrasecontrol_test.cpp
     src/test/phraseprogram_test.cpp
     src/test/phraseprogramsteps_test.cpp
+    src/test/recommendations_test.cpp
     src/test/trackexport_test.cpp
     src/test/trackmetadata_test.cpp
     src/test/trackmetadataexport_test.cpp

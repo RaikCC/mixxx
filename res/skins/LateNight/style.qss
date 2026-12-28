@@ -27,7 +27,9 @@ WEffectChainPresetSelector QAbstractScrollArea,
 #LibraryFeatureControls QPushButton,
 #LibraryFeatureControls QLabel,
 #LibraryFeatureControls QRadioButton,
+WRecommendationTableView QHeaderView,
 WTrackTableViewHeader,
+WRecommendationTableView QHeaderView::section,
 WTrackTableViewHeader::section {
   /* On Linux all weight variants of Open Sans are identified
   as "Open Sans" and we need to set the `font-weight`.
@@ -1085,4 +1087,23 @@ WLibrarySidebar {
 
 #Border58 {
   border: 1px solid #585858;
+}
+
+/************** Recommendations beside the track table ************************/
+#RecommendationTabs::tab,
+#RecommendationHeader QLabel,
+#RecommendationHeader QComboBox,
+#RecommendationHeader QDoubleSpinBox {
+  font-family: "Open Sans";
+  font-size: 12px;
+}
+#RecommendationTabs::tab {
+  padding: 3px 10px 3px 10px;
+}
+#RecommendationDeck {
+  font-weight: bold;
+  padding: 1px 5px 1px 5px;
+}
+#RecommendationTrack {
+  font-weight: bold;
 }

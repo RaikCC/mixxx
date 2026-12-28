@@ -77,6 +77,7 @@
 #PreviewDeck,
 #SidebarCoverSplitter,
 #SidebarCoverSplitter:handle,
+#LibraryRecommendationsSplitter::handle,
 #LibrarySplitter::handle,
 #LibraryFeatureControls,
 QAbstractScrollArea::corner {
@@ -109,7 +110,9 @@ QAbstractScrollArea::corner {
     }
   #SidebarCoverSplitter,
   #SidebarCoverSplitter::handle,
+  #LibraryRecommendationsSplitter,
   #LibrarySplitter,
+  #LibraryRecommendationsSplitter::handle,
   #LibrarySplitter::handle {
     border-radius: 0px;
     }
@@ -118,9 +121,11 @@ QAbstractScrollArea::corner {
       border-width: 0px;
     }
     /* Some tweaks to create a frameless library table */
+    #LibraryRecommendationsSplitter,
     #LibrarySplitter {
       border-width: 0px;
       }
+      #LibraryRecommendationsSplitter::handle,
       #LibrarySplitter::handle {
         border-width: 1px 0px 0px 0px;
       }
@@ -163,6 +168,7 @@ WCueMenuPopup #CueLabelEdit {
   border-right: 1px solid #252525;
   background-color: #19191a;
   }
+WRecommendationTableView,
 WTrackTableView,
 WLibraryTextBrowser,
 WLibrarySidebar,
@@ -1227,6 +1233,7 @@ WEffectChainPresetSelector,
 WSearchLineEdit,
 WTime,
 #PreviewDeckTextBox, #PreviewTitle, #PreviewBPM,
+WRecommendationTableView,
 WTrackTableView,
 #LibraryBPMButton::item,
 #LibraryPlayedCheckbox::item,
@@ -1298,6 +1305,7 @@ WEffectChainPresetSelector:!editable:on,
   }
   /* dim² ivory */
   #SamplerBpm, #SamplerBpmMini,
+  WRecommendationTableView QHeaderView,
   WTrackTableViewHeader {
     color: #766b65;
   }
@@ -1625,7 +1633,9 @@ WBeatSpinBox::down-button {
   WBeatSpinBox::up-button,
   WBeatSpinBox::down-button,
   WPushButton#LoopActivate[displayValue="0"], /* in compact deck */
+  WRecommendationTableView QHeaderView,
   WTrackTableViewHeader,
+  WRecommendationTableView QHeaderView::section,
   WTrackTableViewHeader::section {
     background-color: #171719;
   }
@@ -2649,6 +2659,7 @@ WColorPicker QPushButton[checked="true"] {
 
 /************** Library *********************************************/
 
+WRecommendationTableView,
 WTrackTableView,
 WLibraryTextBrowser,
 WLibrarySidebar,
@@ -2662,6 +2673,7 @@ WLibrary QPlainTextEdit,
   background-color: #0f0f0f;
 }
 
+WRecommendationTableView,
 WTrackTableView,
 WLibraryTextBrowser,
 WLibrarySidebar {
@@ -2679,6 +2691,7 @@ WLibrarySidebar {
 }
 /* Selected rows in Tree and Tracks table */
 WLibrarySidebar::item:selected,
+WRecommendationTableView::item:selected,
 WTrackTableView::item:selected,
 #LibraryBPMButton::item:selected,
 #LibraryPlayedCheckbox::item:selected {
@@ -2709,6 +2722,7 @@ WLibrarySidebar[dragHover="true"]::item:hover {
   border: 1px solid white;
 }
 
+WRecommendationTableView:focus,
 WTrackTableView:focus,
 WLibrarySidebar:focus,
 WLibraryTextBrowser:focus {
@@ -2721,6 +2735,7 @@ WLibrarySidebar {
 
 /* Use the native focus decoration */
 /* This is for all cells including Played and Location */
+WRecommendationTableView,
 WTrackTableView,
 /* This is for the BPM and play count cells */
 WTrackTableView QCheckBox:focus {
@@ -2801,11 +2816,13 @@ WTrackPropertyEditor {
 
 /*********** table header styles *********************************/
 
+WRecommendationTableView QHeaderView,
 WTrackTableViewHeader {
   border-bottom-right-radius: 1px solid #000;
   outline: none;
 }
 
+WRecommendationTableView QHeaderView::section,
 WTrackTableViewHeader::section {
 /* Setting an icon for sort arrows causes QHeaderView to reserve space for it
    even where no indicators are shown (column titles are truncated).
@@ -2988,10 +3005,12 @@ WSearchLineEdit {
 /* VerticalSplitter (the splitter itself is vertical)
   splits
   * Library sidebar / Tracks table */
+#LibraryRecommendationsSplitter,
 #LibrarySplitter {
   padding: 0px;
   margin: 0px;
   }
+  #LibraryRecommendationsSplitter::handle,
   #LibrarySplitter::handle {
     image: url(skins:LateNight/palemoon/style/splitter_handle_vertical.svg);
     padding: 0px;
@@ -2999,6 +3018,7 @@ WSearchLineEdit {
     /* 'height' works although it's actually the width of the handle */
     height: 6px;
   }
+  #LibraryRecommendationsSplitter::handle:pressed,
   #LibrarySplitter::handle:pressed {
     image: url(skins:LateNight/palemoon/style/splitter_handle_vertical_pressed.svg);
   }
@@ -3308,3 +3328,50 @@ WSearchLineEdit::indicator:unchecked:selected {
 }
 /************** common styles for WEffectSelector ******************************
 *************** QSpinBox, QMenu, QToolTip *************************************/
+
+/************** Recommendations beside the track table ************************/
+#Recommendations {
+  background-color: #0f0f0f;
+}
+#RecommendationTabs::tab {
+  color: #888;
+  background-color: #171719;
+  border: 1px solid #000;
+  border-bottom: 0px;
+}
+#RecommendationTabs::tab:selected {
+  color: #ddd;
+  background-color: #1e1e20;
+  border-top: 1px solid #257b82;
+}
+#RecommendationHeader {
+  background-color: #1e1e20;
+  border: 1px solid #000;
+}
+#RecommendationHeader QLabel {
+  color: #ddd;
+}
+#RecommendationHeader #RecommendationDeck {
+  color: #fff;
+  background-color: #257b82;
+  border-radius: 2px;
+}
+#RecommendationHeader QComboBox,
+#RecommendationHeader QDoubleSpinBox,
+#RecommendationHeader QComboBox QAbstractItemView {
+  color: #ccc;
+  background-color: #0f0f0f;
+  selection-color: #fff;
+  selection-background-color: #2c454f;
+}
+#RecommendationHeader QComboBox,
+#RecommendationHeader QDoubleSpinBox {
+  border: 1px solid #333;
+  border-radius: 2px;
+  padding: 1px 3px 1px 3px;
+  min-height: 18px;
+  max-height: 18px;
+}
+#RecommendationHeader QDoubleSpinBox:focus {
+  border: 1px solid #257b82;
+}

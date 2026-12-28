@@ -1,5 +1,6 @@
 #pragma once
 
+#include <QDir>
 #include <QString>
 #include <algorithm>
 
@@ -34,6 +35,19 @@ inline const ConfigKey kSnapWindowMsKey(kGroup, QStringLiteral("SnapWindowMs"));
 constexpr double kDefaultSnapWindowMs = 250.0;
 constexpr double kMinSnapWindowMs = 10.0;
 constexpr double kMaxSnapWindowMs = 2000.0;
+
+/// The "Phrasen-Atlas", the database with the sound vectors of the phrases
+/// (see library/recommendations/phraseatlas.h). Empty: the default.
+inline const ConfigKey kAtlasPathKey(kGroup, QStringLiteral("AtlasPath"));
+
+inline QString defaultAtlasPath() {
+    return QDir::home().filePath(QStringLiteral("phrasen-atlas/phrasen.db"));
+}
+
+inline QString atlasPath(const UserSettingsPointer& pConfig) {
+    const QString path = pConfig ? pConfig->getValueString(kAtlasPathKey).trimmed() : QString();
+    return path.isEmpty() ? defaultAtlasPath() : path;
+}
 
 inline int timelineHeight(const UserSettingsPointer& pConfig) {
     const int value = pConfig
