@@ -155,4 +155,63 @@ TEST_P(EngineMixerTest, OutputWorks) {
     assertBuffers();
 }
 
+class EngineMixerPreviewSoloTest : public EngineMixerTest {
+  protected:
+    /// The headphone level after the ramps have ended.
+    CSAMPLE headphones(bool solo) {
+        ControlObject::set(ConfigKey(m_sMainGroup, "headphone_preview_solo"), solo ? 1 : 0);
+        CSAMPLE left = 0;
+        for (int i = 0; i < 3; ++i) {
+            m_pEngineMixer->process(1024);
+            const auto buffer = m_pEngineMixer->getHeadphoneBuffer();
+            left = buffer[1000];
+            m_right = buffer[1001];
+            m_main = m_pEngineMixer->getMainBuffer()[1000];
+        }
+        return left;
+    }
+    CSAMPLE m_right{0};
+    CSAMPLE m_main{0};
+};
+
+INSTANTIATE_TEST_SUITE_P(PreviewSolo,
+        EngineMixerPreviewSoloTest,
+        testing::Values(std::tuple(2, false), std::tuple(2, true)));
+
+TEST_P(EngineMixerPreviewSoloTest, OnlyThePreviewDeckAndBackAgain) {
+    const auto [pDeck, deckBuffer] = makeChannel(QStringLiteral("[Test1]"), 0.1f);
+    const auto [pPreview, previewBuffer] =
+            makeChannel(QStringLiteral("[PreviewDeck7]"), 0.3f);
+    for (auto* pChannel : {pDeck, pPreview}) {
+        EXPECT_CALL(*pChannel, updateActiveState())
+                .WillRepeatedly(Return(EngineChannel::ActiveState::Active));
+        EXPECT_CALL(*pChannel, isActive()).WillRepeatedly(Return(true));
+        EXPECT_CALL(*pChannel, isMainMixEnabled()).WillRepeatedly(Return(pChannel == pDeck));
+        EXPECT_CALL(*pChannel, isPflEnabled()).WillRepeatedly(Return(true));
+        EXPECT_CALL(*pChannel, collectFeatures(_)).Times(testing::AnyNumber());
+        EXPECT_CALL(*pChannel, postProcess(_)).Times(testing::AnyNumber());
+        EXPECT_CALL(*pChannel, process(_, _)).Times(testing::AnyNumber());
+    }
+    // Main mix in the headphones as well, with and without head split.
+    const auto [unused, split] = GetParam();
+    Q_UNUSED(unused);
+    ControlObject::set(ConfigKey(m_sMainGroup, "headMix"), 0.0);
+    ControlObject::set(ConfigKey(m_sMainGroup, "headSplit"), split ? 1.0 : 0.0);
+
+    const CSAMPLE before = headphones(false);
+    const CSAMPLE rightBefore = m_right;
+    const CSAMPLE mainBefore = m_main;
+    EXPECT_GT(mainBefore, 0);
+
+    const CSAMPLE solo = headphones(true);
+    EXPECT_NEAR(0.3f, solo, 1e-4);
+    EXPECT_NEAR(0.3f, m_right, 1e-4);
+    // The audience does not notice.
+    EXPECT_FLOAT_EQ(mainBefore, m_main);
+
+    EXPECT_FLOAT_EQ(before, headphones(false));
+    EXPECT_FLOAT_EQ(rightBefore, m_right);
+    EXPECT_FLOAT_EQ(mainBefore, m_main);
+}
+
 } // namespace

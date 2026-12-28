@@ -6,6 +6,7 @@
 #include "control/controlobject.h"
 #include "library/library.h"
 #include "library/recommendations/phraseatlasindex.h"
+#include "library/recommendations/phrasepreview.h"
 #include "library/trackcollectionmanager.h"
 #include "mixer/basetrackplayer.h"
 #include "mixer/playerinfo.h"
@@ -69,6 +70,7 @@ RecommendationService::RecommendationService(Library* pLibrary,
         DbConnectionPoolPtr pDbConnectionPool)
         : m_pLibrary(pLibrary),
           m_pPlayerManager(pPlayerManager),
+          m_pPreview(new PhrasePreview(pLibrary, pPlayerManager, this)),
           m_pConfig(pConfig),
           m_thumbsPath(QDir(pConfig->getSettingsPath())
                           .filePath(QStringLiteral("phrase_thumbs.json"))) {
@@ -172,6 +174,8 @@ void RecommendationService::setActive(bool active) {
         request();
     } else {
         m_tickTimer.stop();
+        // The stop button is gone with the list.
+        m_pPreview->stop();
     }
 }
 
@@ -249,6 +253,7 @@ void RecommendationService::setSource(int deck, const TrackPointer& pTrack) {
     m_source.trackId = pTrack->getId();
     m_source.artist = pTrack->getArtist();
     m_source.title = pTrack->getTitle();
+    m_source.cover = pTrack->getCoverInfoWithLocation();
     m_source.fileBpm = pTrack->getBpm();
     m_source.currentBpm = m_decks[deck - 1]->bpm.get();
     emit sourceChanged();

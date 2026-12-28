@@ -29,6 +29,8 @@ class PlayerManager;
 namespace mixxx {
 namespace recommendations {
 
+class PhrasePreview;
+
 /// Recommends intros of other tracks for the outro of the track that is
 /// playing, by comparing the vectors of the "Phrasen-Atlas". This is the GUI
 /// thread part: it decides which track the recommendations are for, asks the
@@ -43,6 +45,7 @@ class RecommendationService : public QObject {
         TrackId trackId;
         QString artist;
         QString title;
+        CoverInfo cover;
         /// The tempo of the file.
         double fileBpm{0.0};
         /// The tempo the deck runs at.
@@ -81,6 +84,11 @@ class RecommendationService : public QObject {
 #else
     void load(const Candidate& candidate, const QString& group, bool play);
 #endif
+    /// Listening to single blocks in the headphones.
+    PhrasePreview* preview() const {
+        return m_pPreview;
+    }
+
     /// While a candidate is dragged with the mouse: a drop on a deck counts
     /// as loading from the list. Null: the drag is over.
     void setDragged(const Candidate* pCandidate);
@@ -124,6 +132,7 @@ class RecommendationService : public QObject {
 
     Library* const m_pLibrary;
     PlayerManager* const m_pPlayerManager;
+    PhrasePreview* const m_pPreview; // a child of this
     const UserSettingsPointer m_pConfig;
 
     std::atomic<bool> m_cancel{false};

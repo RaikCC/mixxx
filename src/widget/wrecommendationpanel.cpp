@@ -7,10 +7,13 @@
 #include <QHBoxLayout>
 #include <QHeaderView>
 #include <QLabel>
+#include <QPainter>
 #include <QTabBar>
 #include <QVBoxLayout>
 
+#include "library/coverartcache.h"
 #include "library/library_prefs.h"
+#include "library/recommendations/phrasepreview.h"
 #include "library/recommendations/recommendationmodel.h"
 #include "moc_wrecommendationpanel.cpp"
 #include "preferences/dialog/dlgpreflibrary.h"
@@ -34,9 +37,69 @@ const ConfigKey kColumnsKey(
 constexpr double kDefaultTempoLimit = 6.0;
 
 constexpr int kDefaultWidths[RecommendationModel::NumColumns] = {
-        32, 170, 125, 48, 50, 58, 48, 48, 48};
+        32, 150, 110, 46, 48, 56, 48, 48, 200, 48};
+
+constexpr int kCoverSize = 28;
 
 } // anonymous namespace
+
+/// The cover of the source track in the header.
+class WRecommendationCover : public QWidget {
+  public:
+    explicit WRecommendationCover(QWidget* pParent)
+            : QWidget(pParent) {
+        setFixedSize(kCoverSize, kCoverSize);
+        if (auto* pCache = CoverArtCache::instance()) {
+            connect(pCache,
+                    &CoverArtCache::coverFound,
+                    this,
+                    [this](const QObject* pRequester,
+                            const CoverInfo& coverInfo,
+                            const QPixmap& pixmap) {
+                        if (pRequester == this &&
+                                coverInfo.cacheKey() == m_cover.cacheKey()) {
+                            m_pixmap = pixmap;
+                            update();
+                        }
+                    });
+        }
+    }
+
+    void setCover(const CoverInfo& cover) {
+        if (cover == m_cover) {
+            return;
+        }
+        m_cover = cover;
+        m_pixmap = QPixmap();
+        if (cover.hasImage() && CoverArtCache::instance()) {
+            const int width = static_cast<int>(kCoverSize * devicePixelRatioF());
+            m_pixmap = CoverArtCache::getCachedCover(cover, width);
+            if (m_pixmap.isNull()) {
+                CoverArtCache::requestUncachedCover(this, cover, width);
+            }
+        }
+        update();
+    }
+
+  protected:
+    void paintEvent(QPaintEvent*) override {
+        QPainter painter(this);
+        if (!m_pixmap.isNull()) {
+            painter.setRenderHint(QPainter::SmoothPixmapTransform);
+            const QSize size = m_pixmap.size().scaled(this->size(), Qt::KeepAspectRatio);
+            painter.drawPixmap(QRect(QPoint((width() - size.width()) / 2,
+                                             (height() - size.height()) / 2),
+                                       size),
+                    m_pixmap);
+        } else if (m_cover.color) {
+            painter.fillRect(rect(), mixxx::RgbColor::toQColor(m_cover.color));
+        }
+    }
+
+  private:
+    CoverInfo m_cover;
+    QPixmap m_pixmap;
+};
 
 WRecommendationPanel::WRecommendationPanel(QWidget* pParent,
         UserSettingsPointer pConfig,
@@ -62,6 +125,7 @@ WRecommendationPanel::WRecommendationPanel(QWidget* pParent,
 
     m_pDeckLabel = new QLabel(pHeader);
     m_pDeckLabel->setObjectName(QStringLiteral("RecommendationDeck"));
+    m_pCover = new WRecommendationCover(pHeader);
     m_pTrackLabel = new QLabel(pHeader);
     m_pTrackLabel->setObjectName(QStringLiteral("RecommendationTrack"));
     // Elided, so it must not ask for the width of the whole text.
@@ -101,12 +165,13 @@ WRecommendationPanel::WRecommendationPanel(QWidget* pParent,
     pHeaderLayout->setContentsMargins(6, 3, 6, 3);
     pHeaderLayout->setSpacing(6);
     pHeaderLayout->addWidget(m_pDeckLabel, 0, Qt::AlignVCenter);
+    pHeaderLayout->addWidget(m_pCover);
     pHeaderLayout->addWidget(m_pTrackLabel, 1);
     pHeaderLayout->addWidget(m_pTempoMode);
     pHeaderLayout->addWidget(m_pTempoLimit);
     pHeaderLayout->addWidget(m_pTempoReference);
 
-    m_pTable = new WRecommendationTableView(this, m_pModel);
+    m_pTable = new WRecommendationTableView(this, m_pModel, m_pService->preview());
 
     auto* pLayout = new QVBoxLayout(this);
     pLayout->setContentsMargins(0, 0, 0, 0);
@@ -138,7 +203,12 @@ WRecommendationPanel::WRecommendationPanel(QWidget* pParent,
     connect(m_pTable->horizontalHeader(),
             &QHeaderView::sectionResized,
             this,
-            &WRecommendationPanel::saveColumns);
+            [this](int column) {
+                if (column != RecommendationModel::ColumnBlocks) {
+                    m_pTable->fitBlocksColumn();
+                }
+                saveColumns();
+            });
 
     connect(m_pTable,
             &WRecommendationTableView::candidateActivated,
@@ -156,6 +226,25 @@ WRecommendationPanel::WRecommendationPanel(QWidget* pParent,
                     m_pService->setThumb(group, candidate, thumb);
                 }
             });
+    connect(m_pTable,
+            &WRecommendationTableView::blockClicked,
+            this,
+            &WRecommendationPanel::togglePreview);
+    // The stop button must not vanish while something plays.
+    connect(m_pModel, &QAbstractItemModel::modelReset, this, [this]() {
+        PhrasePreview* pPreview = m_pService->preview();
+        if (!pPreview->isActive()) {
+            return;
+        }
+        for (int row = 0; row < m_pModel->rowCount(); ++row) {
+            const Candidate* pCandidate = m_pModel->candidate(row);
+            if (pCandidate &&
+                    TrackId(QVariant(pCandidate->track.trackId)) == pPreview->trackId()) {
+                return;
+            }
+        }
+        pPreview->stop();
+    });
     connect(m_pTable,
             &WRecommendationTableView::candidateDragged,
             this,
@@ -289,8 +378,25 @@ void WRecommendationPanel::slotFilterChanged() {
     updateSource();
 }
 
+void WRecommendationPanel::togglePreview(int row, int block) {
+    const Candidate* pCandidate = m_pModel->candidate(row);
+    if (!pCandidate || block < 0 || block >= pCandidate->track.blocks.size()) {
+        return;
+    }
+    const TrackId trackId(QVariant(pCandidate->track.trackId));
+    const PhraseSpan span = pCandidate->track.blocks[block];
+    PhrasePreview* pPreview = m_pService->preview();
+    if (pPreview->isActive(trackId, span.startFrame)) {
+        pPreview->stop();
+    } else {
+        pPreview->start(trackId, span.startFrame, span.endFrame);
+    }
+}
+
 void WRecommendationPanel::updateSource() {
     const auto& source = m_pService->source();
+    m_pCover->setCover(source.cover);
+    m_pCover->setVisible(source.deck > 0);
     m_pDeckLabel->setVisible(source.deck > 0);
     if (source.deck == 0) {
         m_pTrackLabel->setText(QString());
@@ -343,8 +449,12 @@ void WRecommendationPanel::setTrackTableRowHeight(int rowHeight) {
 }
 
 void WRecommendationPanel::restoreColumns() {
-    const QStringList stored =
+    QStringList stored =
             m_pConfig->getValueString(kColumnsKey).split(QLatin1Char(','));
+    if (stored.size() == RecommendationModel::NumColumns - 1) {
+        // From before there was a blocks column.
+        stored.insert(RecommendationModel::ColumnBlocks, QStringLiteral("0"));
+    }
     for (int column = 0; column < RecommendationModel::NumColumns; ++column) {
         int width = kDefaultWidths[column];
         if (stored.size() == RecommendationModel::NumColumns) {
@@ -355,6 +465,7 @@ void WRecommendationPanel::restoreColumns() {
         }
         m_pTable->setColumnWidth(column, width);
     }
+    m_pTable->fitBlocksColumn();
 }
 
 void WRecommendationPanel::saveColumns() {

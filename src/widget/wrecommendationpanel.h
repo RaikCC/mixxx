@@ -13,6 +13,7 @@
 class QComboBox;
 class QDoubleSpinBox;
 class QLabel;
+class WRecommendationCover;
 class WRecommendationTableView;
 
 namespace mixxx {
@@ -74,12 +75,15 @@ class WRecommendationPanel : public QWidget, public WBaseWidget {
     void restoreColumns();
     void saveColumns();
     void activate(int row);
+    /// Plays a block of the track in the headphones, or stops it.
+    void togglePreview(int row, int block);
 
     const UserSettingsPointer m_pConfig;
     mixxx::recommendations::RecommendationService* const m_pService;
     mixxx::recommendations::RecommendationModel* m_pModel;
 
     QLabel* m_pDeckLabel;
+    WRecommendationCover* m_pCover;
     QLabel* m_pTrackLabel;
     QComboBox* m_pTempoMode;
     QDoubleSpinBox* m_pTempoLimit;

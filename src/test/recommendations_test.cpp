@@ -286,4 +286,39 @@ TEST_F(PhraseAtlasTest, BestPairOfTwoBlocksCounts) {
     EXPECT_FALSE(matchBlocks(table, atlas.index(), 1, outro, 3, unknown));
 }
 
+TEST(PhraseBlocksTest, AllBlocksOfATrack) {
+    // Out of order, with a gap below one beat and one above.
+    const QList<PhraseSpan> blocks = buildAllBlocks({{PhraseType::Drop, 3000, 4000},
+                                                            {PhraseType::Intro, 0, 1000},
+                                                            {PhraseType::Intro, 1050, 2000},
+                                                            {PhraseType::Groove, 2000, 3000},
+                                                            {PhraseType::Drop, 4500, 5000}},
+            100);
+    ASSERT_EQ(4, blocks.size());
+    EXPECT_EQ(PhraseType::Intro, blocks[0].type);
+    EXPECT_EQ(0, blocks[0].startFrame);
+    EXPECT_EQ(2000, blocks[0].endFrame);
+    EXPECT_EQ(PhraseType::Groove, blocks[1].type);
+    EXPECT_EQ(3000, blocks[2].startFrame);
+    EXPECT_EQ(4000, blocks[2].endFrame);
+    EXPECT_EQ(4500, blocks[3].startFrame);
+}
+
+TEST(PhraseBlocksTest, LayoutLeavesRoomForEveryButton) {
+    const QList<PhraseSpan> blocks{{PhraseType::Intro, 0, 100},
+            {PhraseType::Groove, 100, 10000},
+            {PhraseType::Outro, 10000, 10100}};
+    const QList<int> edges = layoutBlocks(blocks, 100, 11);
+    ASSERT_EQ(4, edges.size());
+    EXPECT_EQ(0, edges[0]);
+    EXPECT_EQ(100, edges[3]);
+    EXPECT_GE(edges[1] - edges[0], 11);
+    EXPECT_GE(edges[3] - edges[2], 11);
+    EXPECT_GT(edges[2] - edges[1], 60);
+    // Too narrow: all the same.
+    EXPECT_EQ(QList<int>({0, 5, 10, 15}), layoutBlocks(blocks, 15, 11));
+    EXPECT_TRUE(layoutBlocks({}, 100, 11).isEmpty());
+    EXPECT_TRUE(layoutBlocks(blocks, 0, 11).isEmpty());
+}
+
 } // namespace

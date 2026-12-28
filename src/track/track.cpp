@@ -8,6 +8,7 @@
 #include "sources/metadatasource.h"
 #include "track/beatfollow.h"
 #include "track/keyfactory.h"
+#include "track/sessionplayedtracks.h"
 #include "util/assert.h"
 #include "util/logger.h"
 #include "util/time.h"
@@ -873,6 +874,10 @@ PlayCounter Track::getPlayCounter() const {
 void Track::setPlayCounter(const PlayCounter& playCounter) {
     auto locked = lockMutex(&m_qMutex);
     if (compareAndSet(m_record.ptrPlayCounter(), playCounter)) {
+        const TrackId trackId = m_record.getId();
+        if (!playCounter.isPlayed()) {
+            SessionPlayedTracks::instance().set(trackId, false);
+        }
         markDirtyAndUnlock(&locked);
         emit timesPlayedChanged();
     }
@@ -882,6 +887,9 @@ void Track::updatePlayCounter(bool bPlayed) {
     auto locked = lockMutex(&m_qMutex);
     PlayCounter playCounter(m_record.getPlayCounter());
     playCounter.updateLastPlayedNowAndTimesPlayed(bPlayed);
+    // Even if the flag was set before: it may be left over from a session
+    // that was not ended properly.
+    SessionPlayedTracks::instance().set(m_record.getId(), bPlayed);
     if (compareAndSet(m_record.ptrPlayCounter(), playCounter)) {
         markDirtyAndUnlock(&locked);
         emit timesPlayedChanged();
@@ -892,6 +900,7 @@ void Track::updatePlayedStatusKeepPlayCount(bool bPlayed) {
     auto locked = lockMutex(&m_qMutex);
     PlayCounter playCounter(m_record.getPlayCounter());
     playCounter.setPlayedFlag(bPlayed);
+    SessionPlayedTracks::instance().set(m_record.getId(), bPlayed);
     if (compareAndSet(m_record.ptrPlayCounter(), playCounter)) {
         markDirtyAndUnlock(&locked);
         emit timesPlayedChanged();

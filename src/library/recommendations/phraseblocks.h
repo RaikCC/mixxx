@@ -41,6 +41,15 @@ struct PhraseBlock {
 QList<PhraseBlock> buildPhraseBlocks(
         QList<PhraseSpan> phrases, PhraseType type, double framesPerBeat);
 
+/// All blocks of a track, in track order, each as one span of its type. Two
+/// phrases of a type belong together under the same rule as above.
+QList<PhraseSpan> buildAllBlocks(QList<PhraseSpan> phrases, double framesPerBeat);
+
+/// Where to draw `count` blocks side by side in `width` pixels: count + 1
+/// edges. The widths follow the lengths, but none is less than `minWidth`, so
+/// each has room for a button; if that does not fit all are equally wide.
+QList<int> layoutBlocks(const QList<PhraseSpan>& blocks, int width, int minWidth);
+
 struct SourceBlocks {
     QList<PhraseBlock> blocks;
     /// The track has no outro; the only block is its last groove.

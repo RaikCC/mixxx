@@ -1358,6 +1358,7 @@ add_library(
   src/library/recommendations/phraseatlas.cpp
   src/library/recommendations/phraseatlasindex.cpp
   src/library/recommendations/phraseblocks.cpp
+  src/library/recommendations/phrasepreview.cpp
   src/library/recommendations/phrasethumbs.cpp
   src/library/recommendations/recommendationmodel.cpp
   src/library/recommendations/recommendationservice.cpp
@@ -1576,6 +1577,7 @@ add_library(
   src/track/keys.cpp
   src/track/keyutils.cpp
   src/track/playcounter.cpp
+  src/track/sessionplayedtracks.cpp
   src/track/replaygain.cpp
   src/track/serato/beatgrid.cpp
   src/track/serato/beatsimporter.cpp

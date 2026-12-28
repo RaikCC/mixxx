@@ -26,6 +26,7 @@ class RecommendationModel : public QAbstractTableModel {
         ColumnDeviation,
         ColumnMert,
         ColumnClap,
+        ColumnBlocks,
         ColumnThumb,
         NumColumns,
     };
@@ -74,6 +75,9 @@ class RecommendationModel : public QAbstractTableModel {
     void rebuild();
     /// The tempo changed: only filter and percentages.
     void updateTempo();
+
+  private slots:
+    void slotSessionChanged();
 
   private:
     enum class RowType {

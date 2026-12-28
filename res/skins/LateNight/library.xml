@@ -111,7 +111,7 @@
               <Splitter>
                 <ObjectName>LibraryRecommendationsSplitter</ObjectName>
                 <SizePolicy>me,me</SizePolicy>
-                <SplitSizes>1000,680</SplitSizes>
+                <SplitSizes>900,780</SplitSizes>
                 <SplitSizesConfigKey>[Skin],recommendations_splitsize</SplitSizesConfigKey>
                 <Collapsible>0,0</Collapsible>
                 <Children>

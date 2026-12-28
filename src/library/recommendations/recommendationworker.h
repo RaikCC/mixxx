@@ -30,6 +30,8 @@ struct TrackInfo {
     double bpm{0.0};
     double sampleRate{0.0};
     CoverInfo cover;
+    /// The whole track, for the schematic view.
+    QList<PhraseSpan> blocks;
 };
 
 struct Candidate {

@@ -1059,6 +1059,29 @@ von `atlas.py`, hier nur gelesen), Pfad auf der Einstellungsseite „Phrases"
 - **`!` vor dem Typ** in der großen Waveform: Der Atlas hat zu Track, Anfang und
   Ende keinen Vektor beider Modelle, auch sofort nach dem Verschieben.
 
+- **Vorhören:** Die Spalte „Preview" zeigt schematisch alle Blöcke des Tracks in
+  den Farben der Typen (Breite nach Länge, aber mindestens 11 px, damit jeder
+  einen Knopf hat; `layoutBlocks()`), der empfohlene Intro-Block leuchtet. Klick
+  spielt den Block bis zu seinem Ende im Preview-Deck, noch ein Klick stoppt
+  (`PhrasePreview`). Solange ist nur das auf den Kopfhörern:
+  `[Master],headphone_preview_solo` lässt in `EngineMixer` alle anderen
+  PFL-Kanäle, den Main-Anteil und Head-Split weg. Absichtlich dort statt über
+  die `pfl`-Controls: Es gibt nichts wiederherzustellen, die Tasten und ihre
+  LEDs bleiben, wie sie sind. Vorbei ist es auch, wenn die Liste ausgeblendet
+  wird, der Track aus ihr verschwindet oder etwas anderes ins Preview-Deck
+  geladen wird.
+  **Grenze:** Die MASTER-Taste am Inpulse 500 mischt den Master im Gerät auf
+  den Kopfhörer, das kann Mixxx nicht unterbrechen. Die Taste meldet nur den
+  Druck (`90 02`); denselben Befehl, laut Hercules-MIDI-Liste auch vom PC zum
+  Gerät vorgesehen, zurückzuschicken blieb am 2026-12-28 ohne Wirkung.
+- Die Spalte „Preview" bekommt den Platz, den die anderen lassen
+  (`fitBlocksColumn()`), mindestens 110 px.
+- **Grüner Haken** vor dem Titel, hier und in den Track-Tabellen: gespielt, seit
+  Mixxx gestartet wurde (`track/sessionplayedtracks`, nur im Speicher). Die
+  Spalte `played` allein reicht nicht, sie bleibt nach einem Absturz stehen. Ab
+  wann ein Track als gespielt zählt, entscheidet wie bisher `SetlogFeature`;
+  das Häkchen „gespielt" von Hand zu setzen oder zu löschen wirkt mit.
+
 **Abspielen hat Vorrang:** Lesen und Rechnen laufen in einem eigenen Thread mit
 `QThread::IdlePriority` (unter Linux `SCHED_IDLE`). Alle Outro- mal
 Intro-Phrasen werden einmal beim Start verglichen (183 × 113 in rund 0,16 s auf
@@ -1070,12 +1093,13 @@ Prozente.
 **Dateien:** `src/library/recommendations/` (`phraseblocks` Blöcke und Filter,
 `phraseatlas` Datei, Vektoren, Rangtabelle, `phrasethumbs`, `phraseatlasindex`
 für das `!`, `recommendationworker` Thread, `recommendationservice`
-Ausgang/Laden, `recommendationmodel` Zeilen),
+Ausgang/Laden, `recommendationmodel` Zeilen, `phrasepreview` Vorhören),
 `src/widget/wrecommendationpanel.{h,cpp}`,
 `src/widget/wrecommendationtableview.{h,cpp}`, Skin-Knoten `<Recommendations>`,
 Tests `src/test/recommendations_test.cpp`. Angefasst: `library`,
 `librarycontrol`, `library_decl.h`, `legacyskinparser`, `skincontrols`,
-`util/dnd` (`allowLoadToPlayer()` ist jetzt öffentlich), LateNight
+`util/dnd` (`allowLoadToPlayer()` ist jetzt öffentlich), `enginemixer`,
+`track.cpp`, `basetracktablemodel` (Haken), LateNight
 `library.xml` (eigener Splitter, damit `librarySidebar_splitsize` gültig
 bleibt), `toolbar.xml`, Stylesheets.
 

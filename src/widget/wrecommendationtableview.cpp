@@ -9,9 +9,14 @@
 #include <QStyledItemDelegate>
 
 #include "library/coverartcache.h"
+#include "library/recommendations/phrasepreview.h"
 #include "moc_wrecommendationtableview.cpp"
+#include "track/trackid.h"
 #include "util/dnd.h"
+#include "waveform/phrasestyle.h"
 
+using mixxx::recommendations::Candidate;
+using mixxx::recommendations::PhrasePreview;
 using mixxx::recommendations::RecommendationModel;
 using mixxx::recommendations::Thumb;
 
@@ -23,6 +28,15 @@ const QColor kThumbDownColor(0xe0, 0x70, 0x60);
 constexpr int kKeyBarWidth = 4;
 constexpr int kKeyBarSpace = 8;
 
+/// Room for a play button on every block.
+constexpr int kMinBlockWidth = 11;
+constexpr int kMinBlocksColumnWidth = 110;
+
+/// The area of the blocks within their cell.
+QRect blocksRect(const QRect& cell) {
+    return cell.adjusted(3, 2, -3, -2);
+}
+
 /// The two halves of the thumb cell, up on the left and down on the right.
 QRect thumbRect(const QRect& cell, Thumb thumb) {
     const int half = cell.width() / 2;
@@ -33,9 +47,10 @@ QRect thumbRect(const QRect& cell, Thumb thumb) {
 
 class RecommendationDelegate : public QStyledItemDelegate {
   public:
-    explicit RecommendationDelegate(QTableView* pView)
+    RecommendationDelegate(QTableView* pView, const PhrasePreview* pPreview)
             : QStyledItemDelegate(pView),
-              m_pView(pView) {
+              m_pView(pView),
+              m_pPreview(pPreview) {
         if (auto* pCache = CoverArtCache::instance()) {
             connect(pCache,
                     &CoverArtCache::coverFound,
@@ -95,6 +110,10 @@ class RecommendationDelegate : public QStyledItemDelegate {
             QStyledItemDelegate::paint(pPainter, opt, index);
             return;
         }
+        case RecommendationModel::ColumnBlocks:
+            QStyledItemDelegate::paint(pPainter, opt, index);
+            paintBlocks(pPainter, blocksRect(option.rect), *pCandidate);
+            return;
         case RecommendationModel::ColumnThumb: {
             QStyledItemDelegate::paint(pPainter, opt, index);
             const int thumb = index.data(RecommendationModel::ThumbRole).toInt();
@@ -138,6 +157,58 @@ class RecommendationDelegate : public QStyledItemDelegate {
         }
     }
 
+    /// Every block in the colour of its type with a play button, or a stop
+    /// button while it plays. The recommended intro stands out.
+    void paintBlocks(QPainter* pPainter,
+            const QRect& rect,
+            const Candidate& candidate) const {
+        const auto& blocks = candidate.track.blocks;
+        const QList<int> edges = mixxx::recommendations::layoutBlocks(
+                blocks, rect.width(), kMinBlockWidth);
+        if (edges.isEmpty()) {
+            return;
+        }
+        const TrackId trackId(QVariant(candidate.track.trackId));
+        pPainter->save();
+        for (int i = 0; i < blocks.size(); ++i) {
+            // One pixel between two blocks.
+            const QRect area(rect.left() + edges[i],
+                    rect.top(),
+                    std::max(1, edges[i + 1] - edges[i] - 1),
+                    rect.height());
+            const bool isPlaying = m_pPreview->isActive(trackId, blocks[i].startFrame);
+            const bool isRecommended =
+                    blocks[i].startFrame == candidate.intro.startFrame();
+            QColor color = PhraseStyle::color(blocks[i].type);
+            color.setAlphaF(isPlaying || isRecommended ? 1.0f : 0.45f);
+            pPainter->fillRect(area, color);
+
+            const double size = std::min(8, std::min(area.width(), area.height()) - 2);
+            if (size < 3.0) {
+                continue;
+            }
+            const QPointF center = QRectF(area).center();
+            pPainter->setRenderHint(QPainter::Antialiasing, !isPlaying);
+            pPainter->setPen(Qt::NoPen);
+            pPainter->setBrush(isPlaying || isRecommended ? QColor(0xff, 0xff, 0xff)
+                                                          : QColor(0xc8, 0xc8, 0xc8));
+            if (isPlaying) {
+                pPainter->drawRect(QRectF(
+                        center.x() - size / 2, center.y() - size / 2, size, size));
+                pPainter->setPen(QColor(0xff, 0xff, 0xff));
+                pPainter->setBrush(Qt::NoBrush);
+                pPainter->drawRect(area.adjusted(0, 0, -1, -1));
+            } else {
+                const double left = center.x() - size * 0.35;
+                const double right = center.x() + size * 0.45;
+                pPainter->drawPolygon(QPolygonF({QPointF(left, center.y() - size / 2),
+                        QPointF(right, center.y()),
+                        QPointF(left, center.y() + size / 2)}));
+            }
+        }
+        pPainter->restore();
+    }
+
     void paintThumb(QPainter* pPainter,
             const QRect& cell,
             Thumb thumb,
@@ -174,6 +245,7 @@ class RecommendationDelegate : public QStyledItemDelegate {
     }
 
     QTableView* const m_pView;
+    const PhrasePreview* const m_pPreview;
     mutable QSet<mixxx::cache_key_t> m_requested;
     mutable QSet<mixxx::cache_key_t> m_failed;
     mutable QHash<QPair<int, QPair<QRgb, int>>, QPixmap> m_thumbs;
@@ -182,7 +254,7 @@ class RecommendationDelegate : public QStyledItemDelegate {
 } // anonymous namespace
 
 WRecommendationTableView::WRecommendationTableView(
-        QWidget* pParent, RecommendationModel* pModel)
+        QWidget* pParent, RecommendationModel* pModel, PhrasePreview* pPreview)
         : QTableView(pParent),
           m_pModel(pModel) {
     // The same behaviour as WLibraryTableView, except for the selection:
@@ -203,7 +275,8 @@ WRecommendationTableView::WRecommendationTableView(
     horizontalHeader()->setDefaultAlignment(Qt::AlignLeft | Qt::AlignVCenter);
     horizontalHeader()->setMinimumSectionSize(16);
 
-    setItemDelegate(new RecommendationDelegate(this));
+    setItemDelegate(new RecommendationDelegate(this, pPreview));
+    connect(pPreview, &PhrasePreview::changed, this, [this]() { viewport()->update(); });
     setModel(pModel);
     connect(pModel,
             &QAbstractItemModel::modelAboutToBeReset,
@@ -220,6 +293,39 @@ void WRecommendationTableView::setMessage(const QString& message) {
         m_message = message;
         viewport()->update();
     }
+}
+
+void WRecommendationTableView::fitBlocksColumn() {
+    int others = 0;
+    for (int column = 0; column < RecommendationModel::NumColumns; ++column) {
+        if (column != RecommendationModel::ColumnBlocks) {
+            others += columnWidth(column);
+        }
+    }
+    setColumnWidth(RecommendationModel::ColumnBlocks,
+            std::max(kMinBlocksColumnWidth, viewport()->width() - others));
+}
+
+void WRecommendationTableView::resizeEvent(QResizeEvent* pEvent) {
+    QTableView::resizeEvent(pEvent);
+    fitBlocksColumn();
+}
+
+int WRecommendationTableView::blockAt(const QModelIndex& index, const QPoint& pos) const {
+    const Candidate* pCandidate = m_pModel->candidate(index.row());
+    if (!pCandidate || index.column() != RecommendationModel::ColumnBlocks) {
+        return -1;
+    }
+    const QRect rect = blocksRect(visualRect(index));
+    const QList<int> edges = mixxx::recommendations::layoutBlocks(
+            pCandidate->track.blocks, rect.width(), kMinBlockWidth);
+    const int x = pos.x() - rect.left();
+    for (int i = 0; i + 1 < edges.size(); ++i) {
+        if (x >= edges[i] && x < edges[i + 1]) {
+            return i;
+        }
+    }
+    return -1;
 }
 
 int WRecommendationTableView::selectedRow() const {
@@ -314,6 +420,13 @@ void WRecommendationTableView::mousePressEvent(QMouseEvent* pEvent) {
     DragAndDropHelper::mousePressed(pEvent);
     QTableView::mousePressEvent(pEvent);
     const QModelIndex index = indexAt(pEvent->pos());
+    if (pEvent->button() == Qt::LeftButton) {
+        const int block = blockAt(index, pEvent->pos());
+        if (block >= 0) {
+            emit blockClicked(index.row(), block);
+            return;
+        }
+    }
     if (pEvent->button() == Qt::LeftButton && m_pModel->candidate(index.row()) &&
             index.column() == RecommendationModel::ColumnThumb) {
         const Thumb clicked = thumbRect(visualRect(index), Thumb::Up).contains(pEvent->pos())
@@ -334,7 +447,8 @@ void WRecommendationTableView::mousePressEvent(QMouseEvent* pEvent) {
 
 void WRecommendationTableView::mouseDoubleClickEvent(QMouseEvent* pEvent) {
     const QModelIndex index = indexAt(pEvent->pos());
-    if (index.column() == RecommendationModel::ColumnThumb) {
+    if (index.column() == RecommendationModel::ColumnThumb ||
+            index.column() == RecommendationModel::ColumnBlocks) {
         // Two quick clicks, not a load.
         mousePressEvent(pEvent);
         return;

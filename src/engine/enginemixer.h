@@ -131,6 +131,7 @@ class EngineMixer : public QObject, public AudioSource {
         }
         ChannelHandle m_handle{};
         std::unique_ptr<EngineChannel> m_pChannel{nullptr};
+        bool m_isPreviewDeck{false};
         mixxx::SampleBuffer m_pBuffer{};
         std::unique_ptr<ControlObject> m_pVolumeControl{nullptr};
         std::unique_ptr<ControlPushButton> m_pMuteControl{nullptr};
@@ -295,6 +296,12 @@ class EngineMixer : public QObject, public AudioSource {
     // These are protected so tests can set them
     std::unique_ptr<ControlObject> m_pMainEnabled;
     std::unique_ptr<ControlObject> m_pHeadphoneEnabled;
+    /// While on, the headphones carry the preview decks and nothing else: no
+    /// other PFL channel, no main mix, no head split. The settings behind
+    /// that are left alone and apply again as soon as it is off.
+    std::unique_ptr<ControlObject> m_pHeadphonePreviewSolo;
+    /// m_pHeadphonePreviewSolo for the current callback.
+    bool m_headphonePreviewSolo{false};
     std::unique_ptr<ControlObject> m_pBoothEnabled;
 
   private:

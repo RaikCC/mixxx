@@ -247,6 +247,10 @@ void RecommendationWorker::process(const RecommendationRequest& request) {
                 }
                 const QList<PhraseBlock> intros = buildPhraseBlocks(
                         track.phrases, PhraseType::Intro, track.framesPerBeat());
+                TrackInfo info = track.info;
+                if (!intros.isEmpty()) {
+                    info.blocks = buildAllBlocks(track.phrases, track.framesPerBeat());
+                }
                 for (const PhraseBlock& intro : intros) {
                     const std::optional<BlockMatch> match = matchBlocks(m_table,
                             m_atlas.index(),
@@ -255,7 +259,7 @@ void RecommendationWorker::process(const RecommendationRequest& request) {
                             track.info.trackId,
                             intro);
                     if (match) {
-                        group.candidates.append(Candidate{track.info, intro, *match});
+                        group.candidates.append(Candidate{info, intro, *match});
                     }
                 }
             }

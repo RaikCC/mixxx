@@ -122,6 +122,8 @@ EngineMixer::EngineMixer(UserSettingsPointer pConfig,
                   ConfigKey(group, "enabled"), true, false, true)),
           m_pHeadphoneEnabled(std::make_unique<ControlObject>(
                   ConfigKey(group, "headEnabled"))),
+          m_pHeadphonePreviewSolo(std::make_unique<ControlObject>(
+                  ConfigKey(group, "headphone_preview_solo"))),
           m_pBoothEnabled(std::make_unique<ControlObject>(
                   ConfigKey(group, "booth_enabled"))),
           m_pChannelHandleFactory(pChannelHandleFactory),
@@ -392,7 +394,9 @@ void EngineMixer::processChannels(std::size_t bufferSize) {
 
         // If the channel is enabled for previewing in headphones, copy it
         // over to the headphone buffer
-        if (pChannel->isPflEnabled()) {
+        const bool inHeadphones = pChannel->isPflEnabled() &&
+                (!m_headphonePreviewSolo || pChannelInfo->m_isPreviewDeck);
+        if (inHeadphones) {
             m_activeHeadphoneChannels.append(pChannelInfo);
         } else {
             // Check if we need to fade out the channel
@@ -513,6 +517,8 @@ void EngineMixer::process(const std::size_t bufferSize) {
                 m_sampleRate.value());
     }
 
+    m_headphonePreviewSolo = m_pHeadphonePreviewSolo->toBool();
+
     // Prepare all channels for output
     processChannels(bufferSize);
 
@@ -520,7 +526,7 @@ void EngineMixer::process(const std::size_t bufferSize) {
     // Head phone left/right mix
     CSAMPLE pflMixGainInHeadphones = 1;
     CSAMPLE mainMixGainInHeadphones = 0;
-    if (mainEnabled) {
+    if (mainEnabled && !m_headphonePreviewSolo) {
         const auto cf_val = static_cast<CSAMPLE_GAIN>(m_pHeadMix->get());
         pflMixGainInHeadphones = 0.5f * (-cf_val + 1.0f);
         mainMixGainInHeadphones = 0.5f * (cf_val + 1.0f);
@@ -955,7 +961,7 @@ void EngineMixer::processHeadphones(
     // If Head Split is enabled, replace the left channel of the pfl buffer
     // with a mono mix of the headphone buffer, and the right channel of the pfl
     // buffer with a mono mix of the main output buffer.
-    if (m_pHeadSplitEnabled->toBool()) {
+    if (m_pHeadSplitEnabled->toBool() && !m_headphonePreviewSolo) {
         // note: NOT VECTORIZED because of in place copy
         // with all compilers, except clang >= 14.
         auto* const ph = m_head.data();
@@ -983,6 +989,7 @@ void EngineMixer::addChannel(std::unique_ptr<EngineChannel> pChannel) {
     // take ownership of the pointer explicitly
     pChannelInfo->m_pChannel = std::move(pChannel);
     pChannelInfo->m_handle = m_pChannelHandleFactory->getOrCreateHandle(group);
+    pChannelInfo->m_isPreviewDeck = group.startsWith(QLatin1String("[PreviewDeck"));
     pChannelInfo->m_pVolumeControl = std::make_unique<ControlAudioTaperPot>(
             ConfigKey(group, "volume"), -20, 0, 1);
     pChannelInfo->m_pVolumeControl->setDefaultValue(1.0);

@@ -26,6 +26,7 @@
 #include "mixer/playermanager.h"
 #include "moc_basetracktablemodel.cpp"
 #include "track/keyutils.h"
+#include "track/sessionplayedtracks.h"
 #include "track/track.h"
 #include "util/assert.h"
 #include "util/clipboard.h"
@@ -449,6 +450,18 @@ QVariant BaseTrackTableModel::data(
                 return QVariant::fromValue(m_trackPlayedColor);
             }
         }
+    }
+
+    // A check mark in front of the title: played since Mixxx was started.
+    if (role == Qt::DecorationRole &&
+            mapColumn(index.column()) == ColumnCache::COLUMN_LIBRARYTABLE_TITLE) {
+        // The flag first: external libraries do not have it, and looking up
+        // the track id is expensive there.
+        const bool isPlayed =
+                rawSiblingValue(index, ColumnCache::COLUMN_LIBRARYTABLE_PLAYED).toBool();
+        return isPlayed && SessionPlayedTracks::instance().contains(getTrackId(index))
+                ? QVariant(SessionPlayedTracks::icon())
+                : QVariant();
     }
 
     // Return the preferred (default) width of the Color column.

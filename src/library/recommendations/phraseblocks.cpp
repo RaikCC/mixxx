@@ -6,23 +6,35 @@
 namespace mixxx {
 namespace recommendations {
 
-QList<PhraseBlock> buildPhraseBlocks(
-        QList<PhraseSpan> phrases, PhraseType type, double framesPerBeat) {
-    std::stable_sort(phrases.begin(),
-            phrases.end(),
+namespace {
+
+void sortByStart(QList<PhraseSpan>* pPhrases) {
+    std::stable_sort(pPhrases->begin(),
+            pPhrases->end(),
             [](const PhraseSpan& a, const PhraseSpan& b) {
                 return a.startFrame < b.startFrame;
             });
+}
+
+/// `next` is the phrase right after `previous`.
+bool adjoin(const PhraseSpan& previous, const PhraseSpan& next, double framesPerBeat) {
+    return previous.type == next.type &&
+            (next.startFrame <= previous.endFrame ||
+                    next.startFrame - previous.endFrame < framesPerBeat);
+}
+
+} // anonymous namespace
+
+QList<PhraseBlock> buildPhraseBlocks(
+        QList<PhraseSpan> phrases, PhraseType type, double framesPerBeat) {
+    sortByStart(&phrases);
     QList<PhraseBlock> blocks;
     const PhraseSpan* pPrevious = nullptr;
     int number = 0;
     for (const PhraseSpan& phrase : std::as_const(phrases)) {
         if (phrase.type == type) {
             ++number;
-            const bool adjoins = pPrevious && pPrevious->type == type &&
-                    (phrase.startFrame <= pPrevious->endFrame ||
-                            phrase.startFrame - pPrevious->endFrame < framesPerBeat);
-            if (!adjoins) {
+            if (!pPrevious || !adjoin(*pPrevious, phrase, framesPerBeat)) {
                 PhraseBlock block;
                 block.type = type;
                 block.firstNumber = number;
@@ -33,6 +45,42 @@ QList<PhraseBlock> buildPhraseBlocks(
         pPrevious = &phrase;
     }
     return blocks;
+}
+
+QList<PhraseSpan> buildAllBlocks(QList<PhraseSpan> phrases, double framesPerBeat) {
+    sortByStart(&phrases);
+    QList<PhraseSpan> blocks;
+    for (const PhraseSpan& phrase : std::as_const(phrases)) {
+        if (!blocks.isEmpty() && adjoin(blocks.last(), phrase, framesPerBeat)) {
+            blocks.last().endFrame = std::max(blocks.last().endFrame, phrase.endFrame);
+        } else {
+            blocks.append(phrase);
+        }
+    }
+    return blocks;
+}
+
+QList<int> layoutBlocks(const QList<PhraseSpan>& blocks, int width, int minWidth) {
+    const auto count = static_cast<int>(blocks.size());
+    if (count == 0 || width <= 0) {
+        return {};
+    }
+    double total = 0.0;
+    for (const PhraseSpan& block : blocks) {
+        total += std::max(0.0, block.endFrame - block.startFrame);
+    }
+    const double fixed = std::min<double>(minWidth, static_cast<double>(width) / count);
+    const double shared = width - fixed * count;
+    QList<int> edges{0};
+    double x = 0.0;
+    for (const PhraseSpan& block : blocks) {
+        const double share = total > 0.0
+                ? std::max(0.0, block.endFrame - block.startFrame) / total
+                : 1.0 / count;
+        x += fixed + shared * share;
+        edges.append(static_cast<int>(std::lround(x)));
+    }
+    return edges;
 }
 
 SourceBlocks buildSourceBlocks(const QList<PhraseSpan>& phrases, double framesPerBeat) {

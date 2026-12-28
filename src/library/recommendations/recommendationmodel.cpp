@@ -9,6 +9,8 @@
 #include "moc_recommendationmodel.cpp"
 #include "preferences/colorpalettesettings.h"
 #include "track/keyutils.h"
+#include "track/sessionplayedtracks.h"
+#include "track/trackid.h"
 
 namespace mixxx {
 namespace recommendations {
@@ -68,6 +70,18 @@ RecommendationModel::RecommendationModel(RecommendationService* pService,
             &RecommendationService::currentBpmChanged,
             this,
             &RecommendationModel::updateTempo);
+    // Queued: it is emitted while the track is locked.
+    connect(&SessionPlayedTracks::instance(),
+            &SessionPlayedTracks::changed,
+            this,
+            &RecommendationModel::slotSessionChanged,
+            Qt::QueuedConnection);
+}
+
+void RecommendationModel::slotSessionChanged() {
+    if (!m_rows.isEmpty()) {
+        emit dataChanged(index(0, ColumnTitle), index(rowCount() - 1, ColumnTitle));
+    }
 }
 
 int RecommendationModel::rowCount(const QModelIndex& parent) const {
@@ -262,6 +276,8 @@ QVariant RecommendationModel::headerData(
             return QStringLiteral("MERT");
         case ColumnClap:
             return QStringLiteral("CLAP");
+        case ColumnBlocks:
+            return tr("Preview");
         case ColumnThumb:
             return QString();
         }
@@ -273,6 +289,9 @@ QVariant RecommendationModel::headerData(
         case ColumnClap:
             return tr("How well the sound matches: 98 % is better than 98 % of "
                       "all outro/intro pairs in the library.");
+        case ColumnBlocks:
+            return tr("The sections of the track. Click one to hear it in the "
+                      "headphones, click it again to stop.");
         case ColumnThumb:
             return tr("Thumbs up or down for exactly this transition");
         }
@@ -353,6 +372,13 @@ QVariant RecommendationModel::data(const QModelIndex& index, int role) const {
             return formatRank(candidate.match.mert);
         case ColumnClap:
             return formatRank(candidate.match.clap);
+        }
+        return QVariant();
+    case Qt::DecorationRole:
+        if (index.column() == ColumnTitle &&
+                SessionPlayedTracks::instance().contains(
+                        TrackId(QVariant(candidate.track.trackId)))) {
+            return SessionPlayedTracks::icon();
         }
         return QVariant();
     case Qt::ToolTipRole:
