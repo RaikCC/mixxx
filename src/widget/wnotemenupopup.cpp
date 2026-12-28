@@ -39,6 +39,26 @@ WNoteMenuPopup::WNoteMenuPopup(QWidget* parent)
             this,
             &WNoteMenuPopup::slotReferenceChanged);
 
+    m_pDirectionCombo = std::make_unique<QComboBox>(this);
+    m_pDirectionCombo->setToolTip(
+            tr("Whether the note is about mixing out of this track into the "
+               "other one, or about mixing out of the other one into this track"));
+    m_pDirectionCombo->setObjectName("NoteDirectionCombo");
+    for (const auto direction :
+            {NoteDirection::Outgoing, NoteDirection::Incoming, NoteDirection::Other}) {
+        const QString name = direction == NoteDirection::Outgoing ? tr("Outgoing")
+                : direction == NoteDirection::Incoming            ? tr("Incoming")
+                                                                  : tr("Other");
+        const QString symbol = noteDirectionSymbol(direction);
+        m_pDirectionCombo->addItem(
+                symbol.isEmpty() ? name : symbol + QChar(' ') + name,
+                static_cast<int>(direction));
+    }
+    connect(m_pDirectionCombo.get(),
+            QOverload<int>::of(&QComboBox::currentIndexChanged),
+            this,
+            &WNoteMenuPopup::slotDirectionChanged);
+
     m_pDeleteButton = std::make_unique<QPushButton>(this);
     m_pDeleteButton->setObjectName("NoteDeleteButton");
     connect(m_pDeleteButton.get(),
@@ -50,6 +70,7 @@ WNoteMenuPopup::WNoteMenuPopup(QWidget* parent)
     pMainLayout->addWidget(m_pPositionLabel.get());
     pMainLayout->addWidget(m_pEditContent.get());
     pMainLayout->addWidget(m_pRefCombo.get());
+    pMainLayout->addWidget(m_pDirectionCombo.get());
     pMainLayout->addWidget(m_pDeleteButton.get());
     setLayout(pMainLayout);
     // The size is used to position the popup, so make sure it is computed now.
@@ -112,6 +133,26 @@ void WNoteMenuPopup::setNote(const TrackPointer& pTrack,
         selectedIndex = m_pRefCombo->count() - 1;
     }
     m_pRefCombo->setCurrentIndex(selectedIndex);
+    updateDirection();
+}
+
+void WNoteMenuPopup::updateDirection() {
+    const QSignalBlocker blocker(m_pDirectionCombo.get());
+    // Not hidden: the popup would change its size.
+    const bool hasReference = m_pNote->getRefTrackId().isValid();
+    m_pDirectionCombo->setEnabled(hasReference);
+    m_pDirectionCombo->setCurrentIndex(hasReference
+                    ? m_pDirectionCombo->findData(
+                              static_cast<int>(m_pNote->getDirection()))
+                    : -1);
+}
+
+NoteDirection WNoteMenuPopup::likelyDirection() const {
+    const double endFrame = m_pTrack->getDuration() * m_pTrack->getSampleRate();
+    return m_pNote->getPosition().isValid() &&
+                    m_pNote->getPosition().value() >= endFrame / 2.0
+            ? NoteDirection::Outgoing
+            : NoteDirection::Incoming;
 }
 
 void WNoteMenuPopup::slotContentChanged() {
@@ -125,7 +166,23 @@ void WNoteMenuPopup::slotReferenceChanged(int index) {
     if (!m_pNote || index < 0 || index >= m_refTrackIds.size()) {
         return;
     }
-    m_pNote->setRefTrackId(m_refTrackIds.at(index));
+    const bool hadReference = m_pNote->getRefTrackId().isValid();
+    const TrackId refTrackId = m_refTrackIds.at(index);
+    m_pNote->setRefTrackId(refTrackId);
+    if (!refTrackId.isValid()) {
+        m_pNote->setDirection(NoteDirection::Other);
+    } else if (!hadReference) {
+        m_pNote->setDirection(likelyDirection());
+    }
+    updateDirection();
+}
+
+void WNoteMenuPopup::slotDirectionChanged(int index) {
+    if (!m_pNote || index < 0) {
+        return;
+    }
+    m_pNote->setDirection(
+            noteDirectionFromInt(m_pDirectionCombo->itemData(index).toInt()));
 }
 
 void WNoteMenuPopup::resetDeleteConfirm() {

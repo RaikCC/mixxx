@@ -1,5 +1,7 @@
 #include "waveform/renderers/waveformrendermarkbase.h"
 
+#include "control/controlproxy.h"
+#include "mixer/referencehotcues.h"
 #include "moc_waveformrendermarkbase.cpp"
 #include "track/track.h"
 #include "waveform/renderers/waveformwidgetrenderer.h"
@@ -17,7 +19,27 @@ void WaveformRenderMarkBase::setup(const QDomNode& node, const SkinContext& cont
     m_marks.connectVisibleChanged(this, &WaveformRenderMarkBase::onMarkChanged);
 }
 
+void WaveformRenderMarkBase::watchHotcueBank() {
+    if (m_pIsReference) {
+        return;
+    }
+    const QString group = m_waveformRenderer->getGroup();
+    // Missing for players that are not decks.
+    m_pIsReference = make_parented<ControlProxy>(group,
+            QStringLiteral("reference_hotcues"),
+            this,
+            ControlFlag::AllowMissingOrInvalid);
+    m_pIsReference->connectValueChanged(this, &WaveformRenderMarkBase::updateMarksFromCues);
+    m_pReferencePartner = make_parented<ControlProxy>(group,
+            QStringLiteral("reference_partner"),
+            this,
+            ControlFlag::AllowMissingOrInvalid);
+    m_pReferencePartner->connectValueChanged(
+            this, &WaveformRenderMarkBase::updateMarksFromCues);
+}
+
 void WaveformRenderMarkBase::onSetTrack() {
+    watchHotcueBank();
     updateMarksFromCues();
 
     const TrackPointer pTrackInfo = m_waveformRenderer->getTrackInfo();
@@ -55,7 +77,8 @@ void WaveformRenderMarkBase::updateMarksFromCues() {
     }
 
     const int dimBrightThreshold = m_waveformRenderer->getDimBrightThreshold();
-    const QList<CuePointer> loadedCues = pTrackInfo->getCuePoints();
+    const QList<CuePointer> loadedCues = pTrackInfo->getCuePoints(
+            ReferenceHotcues::currentBank(m_waveformRenderer->getGroup()));
     for (const CuePointer& pCue : loadedCues) {
         const int hotCue = pCue->getHotCue();
         if (hotCue == Cue::kNoHotCue) {

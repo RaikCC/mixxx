@@ -510,9 +510,20 @@ void Tooltips::addStandardTooltips() {
             << tr("Show Recommendations")
             << tr("Shows or hides the recommendations beside the track table: "
                   "tracks whose intro matches the outro of the track that is "
-                  "playing.")
+                  "playing, phrases that go together, and the tracks you have "
+                  "connected with it yourself.")
             << tr("Loading a track from there puts the deck at the start of "
                   "that intro.");
+
+    add("reference_hotcues")
+            << tr("Reference Hotcues")
+            << tr("Switches this deck between the hotcues of its track and the "
+                  "reference hotcues: a set of their own for this track together "
+                  "with the one on the neighbouring deck.")
+            << tr("Grey: there are none for these two tracks. White: there are "
+                  "some. Pink: the deck works with them.")
+            << tr("Both decks switch by themselves when a pair of tracks with "
+                  "reference hotcues is loaded.");
 
     add("phrase_timeline")
             << tr("Phrase Timeline")

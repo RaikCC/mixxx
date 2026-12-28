@@ -181,6 +181,52 @@
             </Connection>
           </WidgetGroup><!-- HotCues -->
 
+          <WidgetGroup><!-- Reference hotcues: on / off, and whether there are any -->
+            <ObjectName>AlignLeftTop</ObjectName>
+            <Layout>vertical</Layout>
+            <SizePolicy>f,min</SizePolicy>
+            <Children>
+              <!-- The three states of the status only differ in colour, see
+                   the qss. -->
+              <PushButton>
+                <TooltipId>reference_hotcues</TooltipId>
+                <ObjectName>ReferenceHotcues</ObjectName>
+                <Size>28f,26f</Size>
+                <NumberStates>3</NumberStates>
+                <State>
+                  <Number>0</Number>
+                  <Text>REF</Text>
+                  <Unpressed scalemode="STRETCH">skins:LateNight/<Variable name="BtnScheme"/>/buttons/btn_<Variable name="BtnType"/>_square.svg</Unpressed>
+                  <Pressed scalemode="STRETCH">skins:LateNight/<Variable name="BtnScheme"/>/buttons/btn_<Variable name="BtnType"/>_square_active.svg</Pressed>
+                </State>
+                <State>
+                  <Number>1</Number>
+                  <Text>REF</Text>
+                  <Unpressed scalemode="STRETCH">skins:LateNight/<Variable name="BtnScheme"/>/buttons/btn_<Variable name="BtnType"/>_square.svg</Unpressed>
+                  <Pressed scalemode="STRETCH">skins:LateNight/<Variable name="BtnScheme"/>/buttons/btn_<Variable name="BtnType"/>_square_active.svg</Pressed>
+                </State>
+                <State>
+                  <Number>2</Number>
+                  <Text>REF</Text>
+                  <Unpressed scalemode="STRETCH">skins:LateNight/<Variable name="BtnScheme"/>/buttons/btn_<Variable name="BtnType"/>_square.svg</Unpressed>
+                  <Pressed scalemode="STRETCH">skins:LateNight/<Variable name="BtnScheme"/>/buttons/btn_<Variable name="BtnType"/>_square_active.svg</Pressed>
+                </State>
+                <Connection>
+                  <ConfigKey><Variable name="Group"/>,reference_hotcues_toggle</ConfigKey>
+                  <ButtonState>LeftButton</ButtonState>
+                </Connection>
+                <Connection>
+                  <ConfigKey><Variable name="Group"/>,reference_hotcues_status</ConfigKey>
+                  <ConnectValueFromWidget>false</ConnectValueFromWidget>
+                </Connection>
+              </PushButton>
+            </Children>
+            <Connection>
+              <ConfigKey>[Skin],show_hotcues</ConfigKey>
+              <BindProperty>visible</BindProperty>
+            </Connection>
+          </WidgetGroup><!-- Reference hotcues -->
+
           <WidgetGroup><Size>2f,0min</Size></WidgetGroup><!--  = 2-8px wide -->
           <WidgetGroup><SizePolicy>i,min</SizePolicy><MaximumSize>8,</MaximumSize></WidgetGroup>
 

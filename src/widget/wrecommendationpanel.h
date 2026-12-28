@@ -77,6 +77,8 @@ class WRecommendationPanel : public QWidget, public WBaseWidget {
     void slotTabChanged(int index);
     void updateSource();
     void updateMessage();
+    /// The number of references in the title of their tab.
+    void updateReferencesTitle();
     void updateSelected();
     void restoreColumns();
     void saveColumns();

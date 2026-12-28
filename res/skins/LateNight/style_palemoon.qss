@@ -3394,3 +3394,16 @@ WSearchLineEdit::indicator:unchecked:selected {
 #RecommendationHeader QCheckBox:disabled {
   color: #666;
 }
+
+/* Reference hotcues. 0: this pair of tracks has none, 1: it has some,
+   2: the deck works with them */
+WPushButton#ReferenceHotcues[displayValue="0"] {
+  color: #666;
+}
+WPushButton#ReferenceHotcues[displayValue="1"] {
+  color: #fff;
+}
+WPushButton#ReferenceHotcues[displayValue="2"] {
+  color: #000;
+  background-color: #e85fae;
+}

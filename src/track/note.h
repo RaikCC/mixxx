@@ -9,6 +9,40 @@
 #include "track/trackid.h"
 #include "util/db/dbid.h"
 
+/// What a transition note, i.e. one that refers to another track, is about.
+/// The numbers are stored in the database.
+enum class NoteDirection {
+    Other = 0,
+    /// Out of the track of the note, into the other one.
+    Outgoing = 1,
+    /// Out of the other track, into the one of the note.
+    Incoming = 2,
+};
+
+inline NoteDirection noteDirectionFromInt(int value) {
+    switch (value) {
+    case static_cast<int>(NoteDirection::Outgoing):
+        return NoteDirection::Outgoing;
+    case static_cast<int>(NoteDirection::Incoming):
+        return NoteDirection::Incoming;
+    }
+    return NoteDirection::Other;
+}
+
+/// Drawn in front of the text. Not the triangles that some fonts have as
+/// coloured emoji.
+inline QString noteDirectionSymbol(NoteDirection direction) {
+    switch (direction) {
+    case NoteDirection::Outgoing:
+        return QStringLiteral("\u25ba");
+    case NoteDirection::Incoming:
+        return QStringLiteral("\u25c4");
+    case NoteDirection::Other:
+        break;
+    }
+    return QString();
+}
+
 /// A free-form, timecode-anchored text note attached to a track's waveform
 /// (the "ETA Notes" feature, see the concept document section 4).
 ///
@@ -28,13 +62,15 @@ class Note : public QObject {
             DbId id,
             mixxx::audio::FramePos position,
             const QString& content,
-            TrackId refTrackId);
+            TrackId refTrackId,
+            NoteDirection direction = NoteDirection::Other);
 
     /// Initialize a new note that has not been saved yet.
     Note(
             mixxx::audio::FramePos position,
             const QString& content,
-            TrackId refTrackId);
+            TrackId refTrackId,
+            NoteDirection direction = NoteDirection::Other);
 
     ~Note() override = default;
 
@@ -52,6 +88,10 @@ class Note : public QObject {
     TrackId getRefTrackId() const;
     void setRefTrackId(TrackId refTrackId);
 
+    /// Only means something if there is a reference.
+    NoteDirection getDirection() const;
+    void setDirection(NoteDirection direction);
+
   signals:
     void updated();
 
@@ -66,6 +106,7 @@ class Note : public QObject {
     mixxx::audio::FramePos m_position;
     QString m_content;
     TrackId m_refTrackId;
+    NoteDirection m_direction;
 
     friend class Track;
     friend class NotesDAO;

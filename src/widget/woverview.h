@@ -202,6 +202,8 @@ class WOverview : public WWidget, public TrackDropTarget {
     // Global visibility switch of the phrases, see waveform/phrasestyle.h
     parented_ptr<ControlProxy> m_pShowPhrasesControl;
     parented_ptr<ControlProxy> m_pMinuteMarkersControl;
+    parented_ptr<ControlProxy> m_pIsReferenceControl;
+    parented_ptr<ControlProxy> m_pReferencePartnerControl;
     // Controls to trigger update of amplitude scaling
     parented_ptr<ControlProxy> m_pReplayGain;
     parented_ptr<ControlProxy> m_pReplayGainEnabled;

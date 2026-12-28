@@ -131,6 +131,109 @@ TEST_F(TrackDAOTest, etaNotesPersistedAcrossReload) {
     EXPECT_FALSE(reloadedNotes.at(0)->isDirty());
 }
 
+TEST_F(TrackDAOTest, noteDirectionPersistedAcrossReload) {
+    TrackPointer pTrack = Track::newTemporary(mixxx::FileAccess(mixxx::FileInfo(
+            QDir(QDir::tempPath()), QStringLiteral("track-with-directions.mp3"))));
+    pTrack->setDuration(135);
+    const TrackId refTrackId(QVariant(4711));
+    pTrack->setNotes({NotePointer(new Note(mixxx::audio::FramePos(1000),
+                              QStringLiteral("in"),
+                              refTrackId,
+                              NoteDirection::Incoming)),
+            NotePointer(new Note(
+                    mixxx::audio::FramePos(2000), QStringLiteral("other"), refTrackId))});
+    const TrackId trackId = internalCollection()->addTrack(pTrack, false);
+    pTrack.reset();
+    ASSERT_TRUE(GlobalTrackCacheLocker().isEmpty());
+
+    TrackPointer pReloaded = internalCollection()->getTrackById(trackId);
+    ASSERT_TRUE(pReloaded);
+    QList<NotePointer> notes = pReloaded->getNotes();
+    ASSERT_EQ(2, notes.size());
+    EXPECT_EQ(NoteDirection::Incoming, notes.at(0)->getDirection());
+    EXPECT_EQ(NoteDirection::Other, notes.at(1)->getDirection());
+
+    // Changing only the direction is a change.
+    notes.at(1)->setDirection(NoteDirection::Outgoing);
+    EXPECT_TRUE(pReloaded->isDirty());
+    notes.clear();
+    pReloaded.reset();
+    ASSERT_TRUE(GlobalTrackCacheLocker().isEmpty());
+    pReloaded = internalCollection()->getTrackById(trackId);
+    ASSERT_TRUE(pReloaded);
+    EXPECT_EQ(NoteDirection::Outgoing, pReloaded->getNotes().at(1)->getDirection());
+}
+
+TEST_F(TrackDAOTest, referenceCuesPersistedAcrossReload) {
+    TrackPointer pTrack = Track::newTemporary(mixxx::FileAccess(mixxx::FileInfo(
+            QDir(QDir::tempPath()), QStringLiteral("track-with-references.mp3"))));
+    pTrack->setDuration(135);
+    const TrackId partner1(QVariant(4711));
+    const TrackId partner2(QVariant(4712));
+    const auto add = [&pTrack](double frame, const mixxx::HotcueBank& bank) {
+        return pTrack->createAndAddCue(mixxx::CueType::HotCue,
+                0,
+                mixxx::audio::FramePos(frame),
+                mixxx::audio::FramePos(),
+                mixxx::RgbColor(0x123456),
+                bank);
+    };
+    // Three times the same number.
+    add(1000, mixxx::HotcueBank());
+    add(2000, mixxx::HotcueBank::reference(partner1))->setLabel(QStringLiteral("Drop"));
+    add(3000, mixxx::HotcueBank::reference(partner2));
+    const TrackId trackId = internalCollection()->addTrack(pTrack, false);
+    pTrack.reset();
+    ASSERT_TRUE(GlobalTrackCacheLocker().isEmpty());
+
+    TrackPointer pReloaded = internalCollection()->getTrackById(trackId);
+    ASSERT_TRUE(pReloaded);
+    ASSERT_EQ(1, pReloaded->getCuePoints().size());
+    EXPECT_EQ(mixxx::audio::FramePos(1000),
+            pReloaded->getCuePoints().at(0)->getPosition());
+    ASSERT_EQ(2, pReloaded->getReferenceCues().size());
+    CuePointer pCue = pReloaded->findHotcueByIndex(
+            0, mixxx::HotcueBank::reference(partner1));
+    ASSERT_TRUE(pCue);
+    EXPECT_EQ(mixxx::audio::FramePos(2000), pCue->getPosition());
+    EXPECT_EQ(QStringLiteral("Drop"), pCue->getLabel());
+    EXPECT_EQ(mixxx::RgbColor(0x123456), pCue->getColor());
+    EXPECT_EQ(mixxx::CueType::HotCue, pCue->getType());
+
+    // Move one, delete the other.
+    pCue->setStartPosition(mixxx::audio::FramePos(2500));
+    pReloaded->removeCue(pReloaded->findHotcueByIndex(
+            0, mixxx::HotcueBank::reference(partner2)));
+    pCue.reset();
+    pReloaded.reset();
+    ASSERT_TRUE(GlobalTrackCacheLocker().isEmpty());
+    pReloaded = internalCollection()->getTrackById(trackId);
+    ASSERT_TRUE(pReloaded);
+    ASSERT_EQ(1, pReloaded->getReferenceCues().size());
+    EXPECT_EQ(mixxx::audio::FramePos(2500),
+            pReloaded->getReferenceCues().at(0)->getPosition());
+    EXPECT_EQ(1, pReloaded->getCuePoints().size());
+
+    // What the recommendations read, from the side of the partner.
+    using namespace mixxx::recommendations;
+    const ReferencesDAO& dao = internalCollection()->getReferencesDAO();
+    ReferenceData data = dao.getReferencesOfTrack(partner1);
+    ASSERT_EQ(1, data.cues.size());
+    EXPECT_EQ(trackId.toVariant().toInt(), data.cues.at(0).trackId);
+    EXPECT_EQ(4711, data.cues.at(0).refTrackId);
+    EXPECT_TRUE(dao.getReferencesOfTrack(partner2).cues.isEmpty());
+
+    // Texts are replaced, and an empty one is none.
+    EXPECT_TRUE(dao.saveText(partner1, trackId, Relation::In, QStringLiteral("a")));
+    EXPECT_TRUE(dao.saveText(partner1, trackId, Relation::In, QStringLiteral("b")));
+    EXPECT_TRUE(dao.saveText(partner1, trackId, Relation::Out, QStringLiteral("c")));
+    EXPECT_TRUE(dao.saveText(partner1, trackId, Relation::Out, QString()));
+    data = dao.getReferencesOfTrack(partner1);
+    ASSERT_EQ(1, data.texts.size());
+    EXPECT_EQ(Relation::In, data.texts.at(0).relation);
+    EXPECT_EQ(QStringLiteral("b"), data.texts.at(0).content);
+}
+
 // Round-trip test for the phrases (src/track/phrase.h): they must be persisted
 // when the track is saved and restored when it is reloaded, and a phrase that
 // was removed from the track must disappear from the database.

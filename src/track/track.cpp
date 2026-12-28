@@ -557,7 +557,7 @@ void Track::followBeatsChange() {
     if (!pOldBeats || !pNewBeats || pOldBeats == pNewBeats) {
         return;
     }
-    const QList<CuePointer> cuePoints = m_cuePoints;
+    const QList<CuePointer> cuePoints = m_cuePoints + m_referenceCues;
     const QList<NotePointer> notes = m_notes;
     const QList<PhrasePointer> phrases = m_phrases;
     const mixxx::audio::FramePos mainCuePosition = m_record.getMainCuePosition();
@@ -1098,6 +1098,9 @@ void Track::shiftCuePositionsMillis(double milliseconds) {
     for (const CuePointer& pCue : std::as_const(m_cuePoints)) {
         pCue->shiftPositionFrames(frames);
     }
+    for (const CuePointer& pCue : std::as_const(m_referenceCues)) {
+        pCue->shiftPositionFrames(frames);
+    }
 
     markDirtyAndUnlock(&locked);
 }
@@ -1188,7 +1191,11 @@ CuePointer Track::createAndAddCue(
         int hotCueIndex,
         mixxx::audio::FramePos startPosition,
         mixxx::audio::FramePos endPosition,
-        mixxx::RgbColor color) {
+        mixxx::RgbColor color,
+        const mixxx::HotcueBank& bank) {
+    VERIFY_OR_DEBUG_ASSERT(bank.canHoldCues()) {
+        return CuePointer{};
+    }
     VERIFY_OR_DEBUG_ASSERT(hotCueIndex == Cue::kNoHotCue ||
             hotCueIndex >= mixxx::kFirstHotCueIndex) {
         return CuePointer{};
@@ -1201,7 +1208,8 @@ CuePointer Track::createAndAddCue(
             hotCueIndex,
             startPosition,
             endPosition,
-            color));
+            color,
+            bank.isReference ? bank.partnerId : TrackId()));
     // While this method could be called from any thread,
     // associated Cue objects should always live on the
     // same thread as their host, namely this->thread().
@@ -1211,7 +1219,11 @@ CuePointer Track::createAndAddCue(
             this,
             &Track::slotCueUpdated);
     auto locked = lockMutex(&m_qMutex);
-    m_cuePoints.push_back(pCue);
+    if (bank.isReference) {
+        m_referenceCues.push_back(pCue);
+    } else {
+        m_cuePoints.push_back(pCue);
+    }
     markDirtyAndUnlock(&locked);
     emit cuesUpdated();
     return pCue;
@@ -1242,19 +1254,78 @@ CuePointer Track::findCueById(DbId id) const {
     return CuePointer();
 }
 
-CuePointer Track::findHotcueByIndex(int idx) const {
-    auto locked = lockMutex(&m_qMutex);
+CuePointer Track::findHotcueByIndex(int idx, const mixxx::HotcueBank& bank) const {
+    const QList<CuePointer> cues = getCuePoints(bank);
     auto cueIt = std::find_if(
-            m_cuePoints.begin(),
-            m_cuePoints.end(),
+            cues.begin(),
+            cues.end(),
             [idx](const CuePointer& pCue) {
                 return pCue && pCue->getHotCue() == idx;
             });
-    if (cueIt != m_cuePoints.end()) {
+    if (cueIt != cues.end()) {
         return *cueIt;
     } else {
         return {};
     }
+}
+
+QList<CuePointer> Track::getCuePoints(const mixxx::HotcueBank& bank) const {
+    const auto locked = lockMutex(&m_qMutex);
+    if (!bank.isReference) {
+        return m_cuePoints;
+    }
+    QList<CuePointer> cues;
+    for (const CuePointer& pCue : m_cuePoints) {
+        if (pCue->getHotCue() == Cue::kNoHotCue) {
+            cues.append(pCue);
+        }
+    }
+    if (bank.partnerId.isValid()) {
+        for (const CuePointer& pCue : m_referenceCues) {
+            if (pCue->getRefTrackId() == bank.partnerId) {
+                cues.append(pCue);
+            }
+        }
+    }
+    return cues;
+}
+
+QList<CuePointer> Track::getReferenceCues() const {
+    const auto locked = lockMutex(&m_qMutex);
+    return m_referenceCues;
+}
+
+void Track::setReferenceCues(const QList<CuePointer>& cues) {
+    // As in setCuePoints(): Cue objects live on the thread of their host.
+    for (const auto& pCue : cues) {
+        DEBUG_ASSERT(pCue->getRefTrackId().isValid());
+        pCue->moveToThread(thread());
+    }
+    auto locked = lockMutex(&m_qMutex);
+    if (m_referenceCues.isEmpty() && cues.isEmpty()) {
+        return;
+    }
+    for (const auto& pCue : std::as_const(m_referenceCues)) {
+        disconnect(pCue.get(), nullptr, this, nullptr);
+    }
+    m_referenceCues = cues;
+    for (const auto& pCue : std::as_const(m_referenceCues)) {
+        connect(pCue.get(), &Cue::updated, this, &Track::slotCueUpdated);
+    }
+    markDirtyAndUnlock(&locked);
+    emit cuesUpdated();
+}
+
+bool Track::hasReferenceCues(TrackId partnerId) const {
+    if (!partnerId.isValid()) {
+        return false;
+    }
+    const auto locked = lockMutex(&m_qMutex);
+    return std::any_of(m_referenceCues.cbegin(),
+            m_referenceCues.cend(),
+            [&partnerId](const CuePointer& pCue) {
+                return pCue->getRefTrackId() == partnerId;
+            });
 }
 
 void Track::removeCue(const CuePointer& pCue) {
@@ -1265,6 +1336,7 @@ void Track::removeCue(const CuePointer& pCue) {
     auto locked = lockMutex(&m_qMutex);
     disconnect(pCue.get(), nullptr, this, nullptr);
     m_cuePoints.removeOne(pCue);
+    m_referenceCues.removeOne(pCue);
     if (pCue->getType() == mixxx::CueType::MainCue) {
         m_record.setMainCuePosition(mixxx::audio::kStartFramePos);
     }
@@ -1298,7 +1370,7 @@ void Track::removeCuesOfType(mixxx::CueType type) {
     }
 }
 
-void Track::swapHotcues(int a, int b) {
+void Track::swapHotcues(int a, int b, const mixxx::HotcueBank& bank) {
     VERIFY_OR_DEBUG_ASSERT(a != b) {
         qWarning() << "Track::swapHotcues rejected," << a << "==" << b;
         return;
@@ -1307,9 +1379,11 @@ void Track::swapHotcues(int a, int b) {
         qWarning() << "Track::swapHotcues rejected, both a and b are kNoHotCue";
         return;
     }
-    auto locked = lockMutex(&m_qMutex);
-    CuePointer pCueA = findHotcueByIndex(a);
-    CuePointer pCueB = findHotcueByIndex(b);
+    // Not locked while the cues are changed: they announce it, and CueControl
+    // takes its own lock then. It takes them the other way round when it
+    // loads the cues from another thread.
+    CuePointer pCueA = findHotcueByIndex(a, bank);
+    CuePointer pCueB = findHotcueByIndex(b, bank);
     if (!pCueA && !pCueB) {
         return;
     }

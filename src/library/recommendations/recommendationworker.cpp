@@ -29,6 +29,53 @@ constexpr int kScalePhrases = 200;
 
 } // anonymous namespace
 
+std::optional<QHash<int, TrackInfo>> readTrackInfos(
+        const QSqlDatabase& database, const QString& condition) {
+    QSqlQuery query(database);
+    query.setForwardOnly(true);
+    if (!query.exec(QStringLiteral(
+                "SELECT library.id, library.artist, library.title, library.key, "
+                "library.key_id, library.bpm, library.samplerate, "
+                "library.coverart_source, library.coverart_type, "
+                "library.coverart_location, library.coverart_color, "
+                "library.coverart_digest, library.coverart_hash, "
+                "track_locations.location, library.duration "
+                "FROM library JOIN track_locations ON library.location=track_locations.id "
+                "WHERE library.mixxx_deleted=0 AND track_locations.fs_deleted=0 "
+                "AND ") +
+                condition)) {
+        kLogger.warning() << "Cannot read the library:" << query.lastError();
+        return std::nullopt;
+    }
+    QHash<int, TrackInfo> infos;
+    while (query.next()) {
+        TrackInfo info;
+        info.trackId = query.value(0).toInt();
+        info.artist = query.value(1).toString();
+        info.title = query.value(2).toString();
+        info.keyText = query.value(3).toString();
+        info.keyId = query.value(4).toInt();
+        info.bpm = query.value(5).toDouble();
+        info.sampleRate = query.value(6).toDouble();
+        info.location = query.value(13).toString();
+        info.endFrame = query.value(14).toDouble() * info.sampleRate;
+        info.cover.setImageDigest(query.value(11).toByteArray(),
+                static_cast<quint16>(query.value(12).toUInt()));
+        info.cover.color = RgbColor::fromQVariant(query.value(10));
+        if (info.cover.hasCacheKey()) {
+            info.cover.source = static_cast<CoverInfo::Source>(query.value(7).toInt());
+            info.cover.type = static_cast<CoverInfo::Type>(query.value(8).toInt());
+            info.cover.coverLocation = query.value(9).toString();
+            info.cover.trackLocation = info.location;
+        }
+        if (info.title.isEmpty()) {
+            info.title = QFileInfo(info.location).completeBaseName();
+        }
+        infos.insert(info.trackId, info);
+    }
+    return infos;
+}
+
 RecommendationWorker::RecommendationWorker(DbConnectionPoolPtr pDbConnectionPool,
         const std::atomic<bool>& cancel,
         const std::atomic<int>& latestSerial)
@@ -67,47 +114,16 @@ bool RecommendationWorker::readLibrary(QHash<int, LibraryTrack>* pTracks) {
         kLogger.warning() << "No connection to the library";
         return false;
     }
-    QSqlQuery query(database);
-    query.setForwardOnly(true);
-    if (!query.exec(QStringLiteral(
-                "SELECT library.id, library.artist, library.title, library.key, "
-                "library.key_id, library.bpm, library.samplerate, "
-                "library.coverart_source, library.coverart_type, "
-                "library.coverart_location, library.coverart_color, "
-                "library.coverart_digest, library.coverart_hash, "
-                "track_locations.location, library.duration "
-                "FROM library JOIN track_locations ON library.location=track_locations.id "
-                "WHERE library.mixxx_deleted=0 AND track_locations.fs_deleted=0 "
-                "AND library.id IN (SELECT track_id FROM track_phrases)"))) {
-        kLogger.warning() << "Cannot read the library:" << query.lastError();
+    const auto infos = readTrackInfos(database,
+            QStringLiteral("library.id IN (SELECT track_id FROM track_phrases)"));
+    if (!infos) {
         return false;
     }
-    while (query.next()) {
-        LibraryTrack track;
-        TrackInfo& info = track.info;
-        info.trackId = query.value(0).toInt();
-        info.artist = query.value(1).toString();
-        info.title = query.value(2).toString();
-        info.keyText = query.value(3).toString();
-        info.keyId = query.value(4).toInt();
-        info.bpm = query.value(5).toDouble();
-        info.sampleRate = query.value(6).toDouble();
-        info.location = query.value(13).toString();
-        info.endFrame = query.value(14).toDouble() * info.sampleRate;
-        info.cover.setImageDigest(query.value(11).toByteArray(),
-                static_cast<quint16>(query.value(12).toUInt()));
-        info.cover.color = RgbColor::fromQVariant(query.value(10));
-        if (info.cover.hasCacheKey()) {
-            info.cover.source = static_cast<CoverInfo::Source>(query.value(7).toInt());
-            info.cover.type = static_cast<CoverInfo::Type>(query.value(8).toInt());
-            info.cover.coverLocation = query.value(9).toString();
-            info.cover.trackLocation = info.location;
-        }
-        if (info.title.isEmpty()) {
-            info.title = QFileInfo(info.location).completeBaseName();
-        }
-        pTracks->insert(info.trackId, track);
+    for (auto it = infos->cbegin(); it != infos->cend(); ++it) {
+        pTracks->insert(it.key(), LibraryTrack{it.value(), {}});
     }
+    QSqlQuery query(database);
+    query.setForwardOnly(true);
     if (!query.exec(QStringLiteral(
                 "SELECT track_id, type, position, end_position FROM track_phrases"))) {
         kLogger.warning() << "Cannot read the phrases:" << query.lastError();

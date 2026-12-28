@@ -23,13 +23,17 @@ enum class RecommendationTab {
     Layer = 2,
     /// Two grooves at the same time.
     Groove = 3,
+    /// The tracks the user has connected with this one: by a note that refers
+    /// to the other track, or by reference hotcues.
+    References = 4,
 };
-constexpr int kNumRecommendationTabs = 4;
+constexpr int kNumRecommendationTabs = 5;
 
 /// The rows of the recommendations list: per outro block a heading, below it
 /// the intros that pass the tempo filter, best first, thumbs down last. In the
 /// other tabs a heading per way to combine two phrases, and below it one row
-/// per track, with the best pair of phrases.
+/// per track, with the best pair of phrases. In the tab "References" a heading
+/// per relation.
 class RecommendationModel : public QAbstractTableModel {
     Q_OBJECT
   public:
@@ -50,6 +54,8 @@ class RecommendationModel : public QAbstractTableModel {
         ColumnClap,
         ColumnBlocks,
         ColumnThumb,
+        /// What the user has written about the two tracks.
+        ColumnReferenceNote,
         NumColumns,
     };
     enum Role {
@@ -70,6 +76,9 @@ class RecommendationModel : public QAbstractTableModel {
             Qt::Orientation orientation,
             int role = Qt::DisplayRole) const override;
     Qt::ItemFlags flags(const QModelIndex& index) const override;
+    bool setData(const QModelIndex& index,
+            const QVariant& value,
+            int role = Qt::EditRole) override;
 
     void setTab(RecommendationTab tab);
     RecommendationTab tab() const {
@@ -83,6 +92,11 @@ class RecommendationModel : public QAbstractTableModel {
     void setWithShort(bool withShort);
     /// Which columns the current tab has a use for.
     bool isColumnUsed(int column) const;
+    /// The one that gets the width the others leave.
+    int stretchedColumn() const;
+    /// While a cell is being edited the rows stay as they are. What has changed
+    /// meanwhile follows afterwards.
+    void setEditing(bool editing);
 
     void setTempoFilter(TempoFilterMode mode, double limitPercent, bool useFileBpm);
     /// The tempo of the source track the candidates are compared with.
@@ -104,6 +118,7 @@ class RecommendationModel : public QAbstractTableModel {
         double sourceStart{0.0};
         int trackId{-1};
         double introStart{0.0};
+        std::optional<Relation> relation;
     };
     std::optional<CandidateKey> key(int row) const;
     int findRow(const CandidateKey& key) const;
@@ -139,7 +154,10 @@ class RecommendationModel : public QAbstractTableModel {
         }
     };
 
+    /// Whether the tab compares single phrases.
+    bool isPairsTab() const;
     QList<Row> buildRows() const;
+    void buildReferenceGroups();
     /// Fills m_groups from the pairs of single phrases.
     void buildPairGroups();
     QString headingText(const SourceGroup& group) const;
@@ -167,9 +185,13 @@ class RecommendationModel : public QAbstractTableModel {
         /// Why there are no candidates.
         QString note;
     };
-    /// Belongs to m_groups in all tabs but the first.
+    /// Belongs to m_groups in the tabs that compare single phrases.
     QList<PairGroup> m_pairGroups;
     double m_sampleRate{0.0};
+    /// The track the rows of the tab "References" are for.
+    int m_referenceSourceId{-1};
+    bool m_isEditing{false};
+    bool m_isRebuildPending{false};
     QList<Row> m_rows;
 };
 

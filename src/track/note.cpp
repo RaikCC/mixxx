@@ -14,23 +14,27 @@ Note::Note(
         DbId id,
         mixxx::audio::FramePos position,
         const QString& content,
-        TrackId refTrackId)
+        TrackId refTrackId,
+        NoteDirection direction)
         : m_bDirty(false), // clear flag after loading from database
           m_dbId(id),
           m_position(position),
           m_content(content),
-          m_refTrackId(refTrackId) {
+          m_refTrackId(refTrackId),
+          m_direction(direction) {
     DEBUG_ASSERT(m_dbId.isValid());
 }
 
 Note::Note(
         mixxx::audio::FramePos position,
         const QString& content,
-        TrackId refTrackId)
+        TrackId refTrackId,
+        NoteDirection direction)
         : m_bDirty(true), // not yet in database, needs to be saved
           m_position(position),
           m_content(content),
-          m_refTrackId(refTrackId) {
+          m_refTrackId(refTrackId),
+          m_direction(direction) {
     DEBUG_ASSERT(!m_dbId.isValid());
 }
 
@@ -99,6 +103,22 @@ void Note::setRefTrackId(TrackId refTrackId) {
         return;
     }
     m_refTrackId = refTrackId;
+    m_bDirty = true;
+    lock.unlock();
+    emit updated();
+}
+
+NoteDirection Note::getDirection() const {
+    const auto lock = lockMutex(&m_mutex);
+    return m_direction;
+}
+
+void Note::setDirection(NoteDirection direction) {
+    auto lock = lockMutex(&m_mutex);
+    if (m_direction == direction) {
+        return;
+    }
+    m_direction = direction;
     m_bDirty = true;
     lock.unlock();
     emit updated();

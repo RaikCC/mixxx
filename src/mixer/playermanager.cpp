@@ -13,6 +13,7 @@
 #include "mixer/deck.h"
 #include "mixer/microphone.h"
 #include "mixer/previewdeck.h"
+#include "mixer/referencehotcues.h"
 #include "mixer/sampler.h"
 #include "mixer/samplerbank.h"
 #include "moc_playermanager.cpp"
@@ -134,6 +135,7 @@ PlayerManager::PlayerManager(UserSettingsPointer pConfig,
 
     // This is parented to the PlayerManager so does not need to be deleted
     m_pSamplerBank = new SamplerBank(m_pConfig, this);
+    m_pReferenceHotcues = make_parented<ReferenceHotcues>(this);
 
     m_cloneTimer.start();
 }
@@ -366,6 +368,7 @@ void PlayerManager::addDeckInner() {
 
     m_players[handleGroup.handle()] = pDeck;
     m_decks.append(pDeck);
+    m_pReferenceHotcues->addDeck(pDeck);
 
     // Register the deck output with SoundManager.
     m_pSoundManager->registerOutput(

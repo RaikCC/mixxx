@@ -82,7 +82,15 @@ RecommendationModel::RecommendationModel(RecommendationService* pService,
             &RecommendationService::pairsChanged,
             this,
             [this]() {
-                if (m_tab != RecommendationTab::OutroIntro) {
+                if (isPairsTab()) {
+                    rebuild();
+                }
+            });
+    connect(m_pService,
+            &RecommendationService::referencesChanged,
+            this,
+            [this]() {
+                if (m_tab == RecommendationTab::References) {
                     rebuild();
                 }
             });
@@ -90,7 +98,7 @@ RecommendationModel::RecommendationModel(RecommendationService* pService,
             &RecommendationService::sourcePhraseChanged,
             this,
             [this]() {
-                if (m_tab != RecommendationTab::OutroIntro && m_isLive) {
+                if (isPairsTab() && m_isLive) {
                     rebuild();
                 }
             });
@@ -140,7 +148,7 @@ void RecommendationModel::setTab(RecommendationTab tab) {
 void RecommendationModel::setLive(bool live) {
     if (live != m_isLive) {
         m_isLive = live;
-        if (m_tab != RecommendationTab::OutroIntro) {
+        if (isPairsTab()) {
             rebuild();
         }
     }
@@ -149,7 +157,7 @@ void RecommendationModel::setLive(bool live) {
 void RecommendationModel::setTargetRange(int percent) {
     if (percent != m_targetRange) {
         m_targetRange = percent;
-        if (m_tab != RecommendationTab::OutroIntro) {
+        if (isPairsTab()) {
             rebuild();
         }
     }
@@ -158,19 +166,57 @@ void RecommendationModel::setTargetRange(int percent) {
 void RecommendationModel::setWithShort(bool withShort) {
     if (withShort != m_isWithShort) {
         m_isWithShort = withShort;
-        if (m_tab != RecommendationTab::OutroIntro) {
+        if (isPairsTab()) {
             rebuild();
         }
     }
 }
 
+bool RecommendationModel::isPairsTab() const {
+    switch (m_tab) {
+    case RecommendationTab::Blend:
+    case RecommendationTab::Layer:
+    case RecommendationTab::Groove:
+        return true;
+    case RecommendationTab::OutroIntro:
+    case RecommendationTab::References:
+        break;
+    }
+    return false;
+}
+
+int RecommendationModel::stretchedColumn() const {
+    return m_tab == RecommendationTab::References ? ColumnReferenceNote : ColumnBlocks;
+}
+
+void RecommendationModel::setEditing(bool editing) {
+    m_isEditing = editing;
+    if (!editing && m_isRebuildPending) {
+        rebuild();
+    }
+}
+
 bool RecommendationModel::isColumnUsed(int column) const {
+    if (m_tab == RecommendationTab::References) {
+        switch (column) {
+        case ColumnCover:
+        case ColumnSession:
+        case ColumnTitle:
+        case ColumnArtist:
+        case ColumnDeviation:
+        case ColumnReferenceNote:
+            return true;
+        }
+        return false;
+    }
     switch (column) {
     case ColumnBpm:
         // Room for the other columns; the deviation tells what matters.
     case ColumnKey:
         // The key of the whole track says little about a single phrase.
         return m_tab == RecommendationTab::OutroIntro;
+    case ColumnReferenceNote:
+        return false;
     case ColumnSource:
     case ColumnKeyFit:
         return m_tab != RecommendationTab::OutroIntro;
@@ -231,6 +277,7 @@ void RecommendationModel::buildPairGroups() {
         kinds = {PairKind::Groove};
         break;
     case RecommendationTab::OutroIntro:
+    case RecommendationTab::References:
         return;
     }
     const std::optional<double> chosenStart = m_pService->chosenStart();
@@ -367,12 +414,51 @@ void RecommendationModel::buildPairGroups() {
     }
 }
 
+void RecommendationModel::buildReferenceGroups() {
+    m_referenceSourceId = m_pService->source().trackId.toVariant().toInt();
+    std::optional<Relation> relation;
+    // In the order of the relations.
+    const QList<Candidate>& references = m_pService->references();
+    for (const Candidate& candidate : references) {
+        if (relation != candidate.reference->relation) {
+            relation = candidate.reference->relation;
+            SourceGroup group;
+            group.hasVectors = true;
+            m_groups.append(group);
+        }
+        m_groups.last().candidates.append(candidate);
+    }
+}
+
 QList<RecommendationModel::Row> RecommendationModel::buildRows() const {
     QList<Row> rows;
+    if (m_tab == RecommendationTab::References) {
+        // All of them, the user has chosen them. Only relations with an entry
+        // have a heading.
+        for (int g = 0; g < m_groups.size(); ++g) {
+            QString heading;
+            switch (m_groups[g].candidates.first().reference->relation) {
+            case Relation::In:
+                heading = tr("IN – can follow this track");
+                break;
+            case Relation::Misc:
+                heading = tr("MISC");
+                break;
+            case Relation::Out:
+                heading = tr("OUT – can come before this track");
+                break;
+            }
+            rows.append(Row{RowType::Heading, g, -1, heading, Thumb::None});
+            for (int c = 0; c < m_groups[g].candidates.size(); ++c) {
+                rows.append(Row{RowType::Candidate, g, c, QString(), Thumb::None});
+            }
+        }
+        return rows;
+    }
     const double bpm = sourceBpm();
+    const bool isPairs = isPairsTab();
     for (int g = 0; g < m_groups.size(); ++g) {
         const SourceGroup& group = m_groups[g];
-        const bool isPairs = m_tab != RecommendationTab::OutroIntro;
         rows.append(Row{RowType::Heading,
                 g,
                 -1,
@@ -419,12 +505,19 @@ QList<RecommendationModel::Row> RecommendationModel::buildRows() const {
 }
 
 void RecommendationModel::rebuild() {
+    if (m_isEditing) {
+        m_isRebuildPending = true;
+        return;
+    }
+    m_isRebuildPending = false;
     beginResetModel();
     m_keyColorsEnabled = m_pConfig->getValue(
                                  ConfigKey("[Config]", "key_colors_enabled"), 1) != 0;
     m_groups.clear();
     m_pairGroups.clear();
-    if (m_tab != RecommendationTab::OutroIntro) {
+    if (m_tab == RecommendationTab::References) {
+        buildReferenceGroups();
+    } else if (isPairsTab()) {
         if (m_pService->arePairsUpToDate()) {
             m_sampleRate = m_pService->pairs().sampleRate;
             buildPairGroups();
@@ -438,6 +531,10 @@ void RecommendationModel::rebuild() {
 }
 
 void RecommendationModel::updateTempo() {
+    if (m_isEditing) {
+        m_isRebuildPending = true;
+        return;
+    }
     QList<Row> rows = buildRows();
     if (rows == m_rows) {
         if (!m_rows.isEmpty()) {
@@ -483,7 +580,7 @@ QJsonObject RecommendationModel::thumbContext(int row) const {
         }
         return object;
     };
-    const bool isPairs = m_tab != RecommendationTab::OutroIntro;
+    const bool isPairs = isPairsTab();
     QJsonObject context;
     switch (m_tab) {
     case RecommendationTab::OutroIntro:
@@ -502,6 +599,9 @@ QJsonObject RecommendationModel::thumbContext(int row) const {
     case RecommendationTab::Groove:
         context.insert(QStringLiteral("tab"), QStringLiteral("groove"));
         break;
+    case RecommendationTab::References:
+        // There are no thumbs.
+        return {};
     }
     context.insert(QStringLiteral("chosen"), m_pService->chosenStart().has_value());
     context.insert(QStringLiteral("sourcePhrase"),
@@ -580,14 +680,30 @@ std::optional<RecommendationModel::CandidateKey> RecommendationModel::key(int ro
             m_rows[row].group,
             pCandidate->source.startFrame(),
             pCandidate->track.trackId,
-            pCandidate->intro.startFrame()};
+            pCandidate->intro.startFrame(),
+            pCandidate->reference ? std::optional<Relation>(pCandidate->reference->relation)
+                                  : std::nullopt};
 }
 
 int RecommendationModel::findRow(const CandidateKey& wanted) const {
     if (wanted.tab != m_tab) {
         return -1;
     }
-    if (m_tab != RecommendationTab::OutroIntro) {
+    if (m_tab == RecommendationTab::References) {
+        // The same track may have moved to another heading.
+        int found = -1;
+        for (int row = 0; row < m_rows.size(); ++row) {
+            const Candidate* pCandidate = candidate(row);
+            if (pCandidate && pCandidate->track.trackId == wanted.trackId) {
+                if (pCandidate->reference->relation == wanted.relation) {
+                    return row;
+                }
+                found = row;
+            }
+        }
+        return found;
+    }
+    if (isPairsTab()) {
         // One row per track, whichever pair is the best by now.
         for (int row = 0; row < m_rows.size(); ++row) {
             const Candidate* pCandidate = candidate(row);
@@ -622,7 +738,33 @@ Qt::ItemFlags RecommendationModel::flags(const QModelIndex& index) const {
     if (!index.isValid() || isTextRow(index.row())) {
         return Qt::NoItemFlags;
     }
-    return Qt::ItemIsEnabled | Qt::ItemIsSelectable | Qt::ItemIsDragEnabled;
+    Qt::ItemFlags flags = Qt::ItemIsEnabled | Qt::ItemIsSelectable | Qt::ItemIsDragEnabled;
+    if (index.column() == ColumnReferenceNote && m_tab == RecommendationTab::References) {
+        flags |= Qt::ItemIsEditable;
+    }
+    return flags;
+}
+
+bool RecommendationModel::setData(
+        const QModelIndex& index, const QVariant& value, int role) {
+    if (role != Qt::EditRole || !flags(index).testFlag(Qt::ItemIsEditable)) {
+        return false;
+    }
+    // A copy: storing it changes the rows.
+    const Reference reference = *candidate(index.row())->reference;
+    const QString text = value.toString().trimmed();
+    if (text == reference.text) {
+        return true;
+    }
+    QSet<Relation> shown;
+    for (const SourceGroup& group : std::as_const(m_groups)) {
+        for (const Candidate& candidate : group.candidates) {
+            if (candidate.track.trackId == reference.trackId) {
+                shown.insert(candidate.reference->relation);
+            }
+        }
+    }
+    return m_pService->setReferenceText(m_referenceSourceId, reference, shown, text);
 }
 
 QVariant RecommendationModel::headerData(
@@ -660,6 +802,8 @@ QVariant RecommendationModel::headerData(
             return tr("Preview");
         case ColumnThumb:
             return QString();
+        case ColumnReferenceNote:
+            return tr("Reference Note");
         }
     } else if (role == Qt::ToolTipRole) {
         switch (section) {
@@ -690,6 +834,9 @@ QVariant RecommendationModel::headerData(
                       "headphones, click it again to stop.");
         case ColumnThumb:
             return tr("Thumbs up or down for exactly this transition");
+        case ColumnReferenceNote:
+            return tr("Your own note about the two tracks. Double-click it to "
+                      "edit it.");
         }
     }
     return QVariant();
@@ -734,7 +881,10 @@ QString RecommendationModel::pairToolTip(const Candidate& candidate) const {
 
 QString RecommendationModel::toolTip(
         const SourceGroup& group, const Candidate& candidate) const {
-    if (m_tab != RecommendationTab::OutroIntro) {
+    if (candidate.reference) {
+        return candidate.reference->text;
+    }
+    if (isPairsTab()) {
         return pairToolTip(candidate);
     }
     const QString pair = QStringLiteral("%1 %2 → %3 %4")
@@ -837,8 +987,14 @@ QVariant RecommendationModel::data(const QModelIndex& index, int role) const {
             return formatRank(candidate.match.mert);
         case ColumnClap:
             return formatRank(candidate.match.clap);
+        case ColumnReferenceNote:
+            return candidate.reference ? candidate.reference->text : QString();
         }
         return QVariant();
+    case Qt::EditRole:
+        return index.column() == ColumnReferenceNote && candidate.reference
+                ? QVariant(candidate.reference->text)
+                : QVariant();
     case Qt::DecorationRole:
         if (index.column() == ColumnSession &&
                 SessionPlayedTracks::instance().contains(

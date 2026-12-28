@@ -37,7 +37,9 @@ NotePointer noteFromRow(const QSqlRecord& row) {
     const QString content = row.value(row.indexOf("content")).toString();
     const TrackId refTrackId =
             refTrackIdFromQVariant(row.value(row.indexOf("ref_track_id")));
-    NotePointer pNote(new Note(id, position, content, refTrackId));
+    const NoteDirection direction =
+            noteDirectionFromInt(row.value(row.indexOf("direction")).toInt());
+    NotePointer pNote(new Note(id, position, content, refTrackId, direction));
     return pNote;
 }
 
@@ -113,14 +115,15 @@ bool NotesDAO::saveNote(TrackId trackId, Note* pNote) const {
                                      "track_id=:track_id,"
                                      "position=:position,"
                                      "content=:content,"
-                                     "ref_track_id=:ref_track_id"
+                                     "ref_track_id=:ref_track_id,"
+                                     "direction=:direction"
                                      " WHERE id=:id"));
         query.bindValue(":id", pNote->getId().toVariant());
     } else {
         // New note
         query.prepare(QStringLiteral("INSERT INTO " NOTE_TABLE
-                                     " (track_id, position, content, ref_track_id)"
-                                     " VALUES (:track_id, :position, :content, :ref_track_id)"));
+                                     " (track_id, position, content, ref_track_id, direction)"
+                                     " VALUES (:track_id, :position, :content, :ref_track_id, :direction)"));
     }
 
     // Bind values and execute query
@@ -132,6 +135,7 @@ bool NotesDAO::saveNote(TrackId trackId, Note* pNote) const {
     // not as -1, which DbId::toVariant() would otherwise produce.
     query.bindValue(":ref_track_id",
             refTrackId.isValid() ? refTrackId.toVariant() : QVariant());
+    query.bindValue(":direction", static_cast<int>(pNote->getDirection()));
     if (!query.exec()) {
         LOG_FAILED_QUERY(query);
         return false;

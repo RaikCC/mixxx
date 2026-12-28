@@ -50,14 +50,16 @@ Cue::Cue(
         mixxx::audio::FrameDiff_t length,
         int hotCue,
         const QString& label,
-        mixxx::RgbColor color)
+        mixxx::RgbColor color,
+        TrackId refTrackId)
         : m_bDirty(false), // clear flag after loading from database
           m_dbId(id),
           m_type(type),
           m_startPosition(position),
           m_iHotCue(hotCue),
           m_label(label),
-          m_color(color) {
+          m_color(color),
+          m_refTrackId(refTrackId) {
     DEBUG_ASSERT(m_dbId.isValid());
     if (length != 0) {
         if (position.isValid()) {
@@ -94,13 +96,15 @@ Cue::Cue(
         int hotCueIndex,
         mixxx::audio::FramePos startPosition,
         mixxx::audio::FramePos endPosition,
-        mixxx::RgbColor color)
+        mixxx::RgbColor color,
+        TrackId refTrackId)
         : m_bDirty(true), // not yet in database, needs to be saved
           m_type(type),
           m_startPosition(startPosition),
           m_endPosition(endPosition),
           m_iHotCue(hotCueIndex),
-          m_color(color) {
+          m_color(color),
+          m_refTrackId(refTrackId) {
     DEBUG_ASSERT(m_iHotCue == kNoHotCue || m_iHotCue >= mixxx::kFirstHotCueIndex);
     DEBUG_ASSERT(m_startPosition.isValid() || m_endPosition.isValid());
     DEBUG_ASSERT(!m_dbId.isValid());

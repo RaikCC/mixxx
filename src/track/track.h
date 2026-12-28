@@ -11,6 +11,7 @@
 #include "track/beats.h"
 #include "track/cue.h"
 #include "track/cueinfoimporter.h"
+#include "track/hotcuebank.h"
 #include "track/note.h"
 #include "track/phrase.h"
 #ifdef __STEM__
@@ -332,7 +333,8 @@ class Track : public QObject {
             int hotCueIndex,
             mixxx::audio::FramePos startPosition,
             mixxx::audio::FramePos endPosition,
-            mixxx::RgbColor color = mixxx::PredefinedColorPalettes::kDefaultCueColor);
+            mixxx::RgbColor color = mixxx::PredefinedColorPalettes::kDefaultCueColor,
+            const mixxx::HotcueBank& bank = mixxx::HotcueBank());
     CuePointer createAndAddCue(
             mixxx::CueType type,
             int hotCueIndex,
@@ -349,7 +351,8 @@ class Track : public QObject {
     }
     CuePointer findCueByType(mixxx::CueType type) const; // NOTE: Cannot be used for hotcues.
     CuePointer findCueById(DbId id) const;
-    CuePointer findHotcueByIndex(int idx) const;
+    CuePointer findHotcueByIndex(
+            int idx, const mixxx::HotcueBank& bank = mixxx::HotcueBank()) const;
     void removeCue(const CuePointer& pCue);
     void removeCuesOfType(mixxx::CueType);
     QList<CuePointer> getCuePoints() const {
@@ -357,8 +360,22 @@ class Track : public QObject {
         // lock thread-unsafe copy constructors of QList
         return m_cuePoints;
     }
-    void swapHotcues(int a, int b);
+    void swapHotcues(int a,
+            int b,
+            const mixxx::HotcueBank& bank = mixxx::HotcueBank());
     void setCuePoints(const QList<CuePointer>& cuePoints);
+
+    // The reference hotcues (see track/hotcuebank.h) are kept apart: whoever
+    // deals with the cue points of a track does not come across them unless
+    // asking for a bank.
+
+    /// The cue points for a deck that works with this bank: its hotcues, and
+    /// everything that is not a hotcue.
+    QList<CuePointer> getCuePoints(const mixxx::HotcueBank& bank) const;
+    /// Those for all partners.
+    QList<CuePointer> getReferenceCues() const;
+    void setReferenceCues(const QList<CuePointer>& cues);
+    bool hasReferenceCues(TrackId partnerId) const;
 
     // Calls for managing the track's ETA notes (free-form, timecode-anchored
     // text notes on the waveform; see the concept document section 4).
@@ -672,6 +689,9 @@ class Track : public QObject {
 
     // The list of cue points for the track
     QList<CuePointer> m_cuePoints;
+
+    // The reference hotcues of the track, for all partners
+    QList<CuePointer> m_referenceCues;
 
     // The list of ETA notes for the track
     QList<NotePointer> m_notes;

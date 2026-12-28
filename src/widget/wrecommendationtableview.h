@@ -1,5 +1,6 @@
 #pragma once
 
+#include <QAbstractItemDelegate>
 #include <QString>
 #include <QTableView>
 #include <optional>
@@ -23,8 +24,10 @@ class WRecommendationTableView : public QTableView {
 
     /// Shown in place of the rows when there are none.
     void setMessage(const QString& message);
-    /// Gives the blocks column the width the other columns leave.
-    void fitBlocksColumn();
+    /// Gives one column the width the others leave.
+    void fitStretchedColumn();
+    /// Stores what has been typed so far.
+    void finishEditing();
 
     /// The row of the selected candidate, or -1.
     int selectedRow() const;
@@ -49,6 +52,9 @@ class WRecommendationTableView : public QTableView {
     void mouseDoubleClickEvent(QMouseEvent* pEvent) override;
     QModelIndex moveCursor(CursorAction cursorAction,
             Qt::KeyboardModifiers modifiers) override;
+    using QTableView::edit;
+    bool edit(const QModelIndex& index, EditTrigger trigger, QEvent* pEvent) override;
+    void closeEditor(QWidget* pEditor, QAbstractItemDelegate::EndEditHint hint) override;
 
   private slots:
     void slotAboutToBeReset();

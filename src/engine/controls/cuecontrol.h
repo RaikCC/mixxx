@@ -10,6 +10,7 @@
 #include "preferences/colorpalettesettings.h"
 #include "preferences/usersettings.h"
 #include "track/cue.h"
+#include "track/hotcuebank.h"
 #include "track/track_decl.h"
 #include "util/compatibility/qmutex.h"
 #include "util/parented_ptr.h"
@@ -286,6 +287,12 @@ class CueControl : public EngineControl {
     void detachCue(HotcueControl* pControl);
     void setCurrentSavedLoopControlAndActivate(HotcueControl* pControl);
     void loadCuesFromTrack();
+    /// Which hotcues the deck works with: those of the track, or the
+    /// reference hotcues for the track on the neighbouring deck.
+    mixxx::HotcueBank hotcueBank() const;
+    void createReferenceControls();
+    void updateReferenceStatus();
+    void slotHotcueBankChanged();
     mixxx::audio::FramePos quantizeCuePoint(mixxx::audio::FramePos position);
     mixxx::audio::FramePos getQuantizedCurrentPosition();
     TrackAt getTrackAt() const;
@@ -360,6 +367,14 @@ class CueControl : public EngineControl {
     std::unique_ptr<ControlObject> m_pHotcueFocus;
     std::unique_ptr<ControlPushButton> m_pHotcueFocusColorNext;
     std::unique_ptr<ControlPushButton> m_pHotcueFocusColorPrev;
+
+    // Only decks have these, and null otherwise. The partner and whether
+    // there are any reference hotcues are set by ReferenceHotcues.
+    std::unique_ptr<ControlPushButton> m_pReferenceHotcues;
+    std::unique_ptr<ControlPushButton> m_pReferenceToggle;
+    std::unique_ptr<ControlObject> m_pReferencePartner;
+    std::unique_ptr<ControlObject> m_pReferenceAvailable;
+    std::unique_ptr<ControlObject> m_pReferenceStatus;
 
     parented_ptr<ControlProxy> m_pPassthrough;
 

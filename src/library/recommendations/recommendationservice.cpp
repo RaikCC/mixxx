@@ -8,10 +8,12 @@
 #include "library/library.h"
 #include "library/recommendations/phraseatlasindex.h"
 #include "library/recommendations/phrasepreview.h"
+#include "library/trackcollection.h"
 #include "library/trackcollectionmanager.h"
 #include "mixer/basetrackplayer.h"
 #include "mixer/playerinfo.h"
 #include "mixer/playermanager.h"
+#include "mixer/referencehotcues.h"
 #include "moc_recommendationservice.cpp"
 #include "track/track.h"
 #include "util/assert.h"
@@ -30,6 +32,8 @@ constexpr int kTickMs = 250;
 constexpr int kAtlasCheckMs = 5000;
 /// Phrases are dragged around with the mouse; wait until that is over.
 constexpr int kPhrasesSettleMs = 1000;
+/// Several changes at once are read once.
+constexpr int kReferencesSettleMs = 100;
 /// Smaller changes of the tempo are not shown anyway.
 constexpr double kBpmTolerance = 0.005;
 
@@ -138,6 +142,35 @@ RecommendationService::RecommendationService(Library* pLibrary,
             &PlayerInfo::trackChanged,
             this,
             &RecommendationService::watchPhrases);
+    connect(&PlayerInfo::instance(),
+            &PlayerInfo::trackChanged,
+            this,
+            [this](const QString& group, const TrackPointer& pTrack) {
+                int deck = 0;
+                if (PlayerManager::isDeckGroup(group, &deck)) {
+                    m_loadedDecks.removeAll(deck);
+                    if (pTrack) {
+                        m_loadedDecks.append(deck);
+                    }
+                }
+            });
+    m_referencesTimer.setSingleShot(true);
+    m_referencesTimer.setInterval(kReferencesSettleMs);
+    connect(&m_referencesTimer,
+            &QTimer::timeout,
+            this,
+            &RecommendationService::readReferences);
+    const TrackCollection* pCollection =
+            m_pLibrary->trackCollectionManager()->internalCollection();
+    const auto refresh = [this]() {
+        // Not started again: it must come to an end during a long series.
+        if (m_isActive && !m_referencesTimer.isActive()) {
+            m_referencesTimer.start();
+        }
+    };
+    connect(pCollection, &TrackCollection::tracksChanged, this, refresh);
+    connect(pCollection, &TrackCollection::multipleTracksChanged, this, refresh);
+    connect(pCollection, &TrackCollection::tracksRemoved, this, refresh);
     // A track that is loaded from elsewhere does not start at a recommended
     // intro, even if it was about to.
     connect(m_pLibrary,
@@ -187,6 +220,7 @@ void RecommendationService::setActive(bool active) {
         m_tickTimer.start();
         slotTick();
         request();
+        readReferences();
     } else {
         m_tickTimer.stop();
         // The stop button is gone with the list.
@@ -297,14 +331,14 @@ QString RecommendationService::stoppedOtherDeck() {
             ? 2
             : m_decks.size();
     for (size_t i = 0; i < std::min(visible, m_decks.size()); ++i) {
-        if (static_cast<int>(i) + 1 != m_source.deck && !m_decks[i]->play.toBool()) {
+        if (static_cast<int>(i) + 1 != source().deck && !m_decks[i]->play.toBool()) {
             return m_decks[i]->group;
         }
     }
     return QString();
 }
 
-int RecommendationService::pickSourceDeck() {
+int RecommendationService::playingDeck() {
     addDeckControls();
     if (m_chosen) {
         return m_chosen->deck;
@@ -318,15 +352,29 @@ int RecommendationService::pickSourceDeck() {
         }
     }
     // Without sync: the loudest one, as everywhere else in Mixxx.
-    const int playingDeck = playerInfo.getCurrentPlayingDeck();
-    if (playingDeck >= 0) {
-        return playingDeck + 1;
+    const int loudest = playerInfo.getCurrentPlayingDeck();
+    return loudest >= 0 ? loudest + 1 : 0;
+}
+
+int RecommendationService::pickReferenceDeck() {
+    const int playing = playingDeck();
+    if (playing > 0) {
+        return playing;
+    }
+    return m_loadedDecks.isEmpty() ? m_referenceSource.deck : m_loadedDecks.last();
+}
+
+int RecommendationService::pickSourceDeck() {
+    const int playing = playingDeck();
+    if (playing > 0) {
+        return playing;
     }
     // Nothing plays: stay.
     if (m_source.deck > 0) {
         return m_source.deck;
     }
-    for (int i = 0; i < numDecks; ++i) {
+    auto& playerInfo = PlayerInfo::instance();
+    for (int i = 0; i < playerInfo.numDecks(); ++i) {
         if (playerInfo.getTrackInfo(m_decks[i]->group)) {
             return i + 1;
         }
@@ -334,54 +382,196 @@ int RecommendationService::pickSourceDeck() {
     return 0;
 }
 
+bool RecommendationService::isNewSource(
+        const Source& source, int deck, int* pNextDeck) const {
+    const TrackPointer pTrack = deck > 0
+            ? PlayerInfo::instance().getTrackInfo(m_decks[deck - 1]->group)
+            : TrackPointer();
+    if (!pTrack || (deck == source.deck && pTrack->getId() == source.trackId)) {
+        *pNextDeck = 0;
+        return false;
+    }
+    // Seen twice in a row, so a deck that leads for a moment does not turn the
+    // list over. The very first one is taken at once.
+    if (source.deck == 0 || *pNextDeck == deck) {
+        *pNextDeck = 0;
+        return true;
+    }
+    *pNextDeck = deck;
+    return false;
+}
+
 void RecommendationService::slotTick() {
     const int deck = pickSourceDeck();
-    if (deck == 0) {
-        return;
+    const int referenceDeck = pickReferenceDeck();
+    if (isNewSource(m_source, deck, &m_nextDeck)) {
+        setSource(deck, PlayerInfo::instance().getTrackInfo(m_decks[deck - 1]->group));
     }
-    const TrackPointer pTrack = PlayerInfo::instance().getTrackInfo(m_decks[deck - 1]->group);
-    const bool changed = pTrack &&
-            (deck != m_source.deck || pTrack->getId() != m_source.trackId);
-    if (changed) {
-        // Seen twice in a row, so a deck that leads for a moment does not
-        // turn the list over. The very first one is taken at once.
-        if (m_source.deck == 0 || m_nextDeck == deck) {
-            m_nextDeck = 0;
-            setSource(deck, pTrack);
-        } else {
-            m_nextDeck = deck;
+    if (isNewSource(m_referenceSource, referenceDeck, &m_nextReferenceDeck)) {
+        setReferenceSource(referenceDeck,
+                PlayerInfo::instance().getTrackInfo(m_decks[referenceDeck - 1]->group));
+    }
+    if (m_arePairsWanted && m_source.deck > 0) {
+        const TrackPointer pTrack = PlayerInfo::instance().getTrackInfo(m_source.group);
+        if (pTrack && pTrack->getId() == m_source.trackId) {
+            updateSourceFrame();
         }
-        return;
     }
-    m_nextDeck = 0;
-    if (!pTrack) {
-        // Ejected; the last source stays, with the tempo it had.
-        return;
+    bool bpmChanged = false;
+    for (Source* pSource : {&m_source, &m_referenceSource}) {
+        const TrackPointer pTrack = pSource->deck > 0
+                ? PlayerInfo::instance().getTrackInfo(pSource->group)
+                : TrackPointer();
+        if (!pTrack || pTrack->getId() != pSource->trackId) {
+            // Ejected; the last source stays, with the tempo it had.
+            continue;
+        }
+        const double bpm = m_decks[pSource->deck - 1]->bpm.get();
+        const double fileBpm = pTrack->getBpm();
+        if (std::abs(bpm - pSource->currentBpm) > kBpmTolerance ||
+                std::abs(fileBpm - pSource->fileBpm) > kBpmTolerance) {
+            pSource->currentBpm = bpm;
+            pSource->fileBpm = fileBpm;
+            bpmChanged = true;
+        }
     }
-    if (m_arePairsWanted) {
-        updateSourceFrame();
-    }
-    const double bpm = m_decks[deck - 1]->bpm.get();
-    const double fileBpm = pTrack->getBpm();
-    if (std::abs(bpm - m_source.currentBpm) > kBpmTolerance ||
-            std::abs(fileBpm - m_source.fileBpm) > kBpmTolerance) {
-        m_source.currentBpm = bpm;
-        m_source.fileBpm = fileBpm;
+    if (bpmChanged) {
         emit currentBpmChanged();
     }
 }
 
+RecommendationService::Source RecommendationService::makeSource(
+        int deck, const TrackPointer& pTrack) const {
+    Source source;
+    source.deck = deck;
+    source.group = m_decks[deck - 1]->group;
+    source.trackId = pTrack->getId();
+    source.artist = pTrack->getArtist();
+    source.title = pTrack->getTitle();
+    source.cover = pTrack->getCoverInfoWithLocation();
+    source.fileBpm = pTrack->getBpm();
+    source.currentBpm = m_decks[deck - 1]->bpm.get();
+    return source;
+}
+
 void RecommendationService::setSource(int deck, const TrackPointer& pTrack) {
-    m_source.deck = deck;
-    m_source.group = m_decks[deck - 1]->group;
-    m_source.trackId = pTrack->getId();
-    m_source.artist = pTrack->getArtist();
-    m_source.title = pTrack->getTitle();
-    m_source.cover = pTrack->getCoverInfoWithLocation();
-    m_source.fileBpm = pTrack->getBpm();
-    m_source.currentBpm = m_decks[deck - 1]->bpm.get();
+    m_source = makeSource(deck, pTrack);
     emit sourceChanged();
     request();
+}
+
+void RecommendationService::setReferenceSource(int deck, const TrackPointer& pTrack) {
+    m_referenceSource = makeSource(deck, pTrack);
+    // Both at once: the list must not show those of the track before.
+    readReferences();
+    emit sourceChanged();
+}
+
+void RecommendationService::setReferencesShown(bool shown) {
+    if (shown != m_areReferencesShown) {
+        m_areReferencesShown = shown;
+        emit sourceChanged();
+    }
+}
+
+std::optional<int> RecommendationService::numReferences() const {
+    if (m_referenceSource.deck == 0) {
+        return std::nullopt;
+    }
+    QSet<int> trackIds;
+    for (const Candidate& candidate : m_references) {
+        trackIds.insert(candidate.track.trackId);
+    }
+    return static_cast<int>(trackIds.size());
+}
+
+void RecommendationService::readReferences() {
+    m_referencesTimer.stop();
+    if (!m_isActive || m_referenceSource.deck == 0) {
+        return;
+    }
+    const TrackCollection* pCollection =
+            m_pLibrary->trackCollectionManager()->internalCollection();
+    ReferenceData data = m_pLibrary->trackCollectionManager()
+                                 ->internalCollection()
+                                 ->getReferencesDAO()
+                                 .getReferencesOfTrack(m_referenceSource.trackId);
+    // Tracks in a player may have been edited and not been saved yet.
+    QSet<int> live;
+    const QMap<QString, TrackPointer> loaded = PlayerInfo::instance().getLoadedTracks();
+    for (const TrackPointer& pTrack : loaded) {
+        const int id = pTrack ? toInt(pTrack->getId()) : -1;
+        if (id < 0 || live.contains(id)) {
+            continue;
+        }
+        live.insert(id);
+        const auto isOfTrack = [id](const auto& row) { return row.trackId == id; };
+        data.notes.removeIf(isOfTrack);
+        data.cues.removeIf(isOfTrack);
+        const QList<NotePointer> notes = pTrack->getNotes();
+        for (const NotePointer& pNote : notes) {
+            if (pNote->getRefTrackId().isValid()) {
+                data.notes.append(ReferenceData::Note{
+                        id, toInt(pNote->getRefTrackId()), pNote->getDirection()});
+            }
+        }
+        const QList<CuePointer> cues = pTrack->getReferenceCues();
+        for (const CuePointer& pCue : cues) {
+            data.cues.append(ReferenceData::Cue{id, toInt(pCue->getRefTrackId())});
+        }
+    }
+
+    const QList<Reference> references =
+            buildReferences(toInt(m_referenceSource.trackId), data);
+    QStringList ids;
+    for (const Reference& reference : references) {
+        ids.append(QString::number(reference.trackId));
+    }
+    const auto infos = readTrackInfos(pCollection->database(),
+            QStringLiteral("library.id IN (%1)").arg(ids.join(QLatin1Char(','))));
+    QList<Candidate> candidates;
+    for (const Reference& reference : references) {
+        // Notes and hotcues outlive a track that is deleted from the library.
+        if (infos && infos->contains(reference.trackId)) {
+            Candidate candidate;
+            candidate.track = infos->value(reference.trackId);
+            candidate.reference = reference;
+            candidates.append(candidate);
+        }
+    }
+    // They are in the order of the relations already.
+    std::stable_sort(candidates.begin(),
+            candidates.end(),
+            [](const Candidate& a, const Candidate& b) {
+                return a.reference->relation == b.reference->relation &&
+                        a.track.title.localeAwareCompare(b.track.title) < 0;
+            });
+    m_references = candidates;
+    emit referencesChanged();
+}
+
+bool RecommendationService::setReferenceText(int sourceId,
+        const Reference& reference,
+        const QSet<Relation>& shown,
+        const QString& text) {
+    const ReferencesDAO& dao = m_pLibrary->trackCollectionManager()
+                                       ->internalCollection()
+                                       ->getReferencesDAO();
+    const TrackId trackId{QVariant(sourceId)};
+    const TrackId refTrackId{QVariant(reference.trackId)};
+    if (!dao.saveText(trackId, refTrackId, reference.relation, text)) {
+        return false;
+    }
+    if (reference.relation == Relation::Misc) {
+        // They were part of the text that was edited.
+        for (const Relation relation : {Relation::In, Relation::Out}) {
+            if (!shown.contains(relation)) {
+                dao.saveText(trackId, refTrackId, relation, QString());
+            }
+        }
+    }
+    readReferences();
+    return true;
 }
 
 void RecommendationService::request() {
@@ -411,7 +601,7 @@ PhraseMatchMarks::Mark RecommendationService::sourceMark(const Candidate& candid
 }
 
 void RecommendationService::setSelected(const Candidate* pCandidate) {
-    PhraseMatchMarks::setSelected(pCandidate
+    PhraseMatchMarks::setSelected(pCandidate && !pCandidate->reference
                     ? std::optional<PhraseMatchMarks::Mark>(sourceMark(*pCandidate))
                     : std::nullopt);
 }
@@ -428,6 +618,13 @@ void RecommendationService::watchPhrases() {
                     &Track::phrasesUpdated,
                     this,
                     [this]() { m_phrasesTimer.start(); }));
+            for (const auto signal : {&Track::notesUpdated, &Track::cuesUpdated}) {
+                m_phraseConnections.append(connect(pTrack.get(), signal, this, [this]() {
+                    if (m_isActive && !m_referencesTimer.isActive()) {
+                        m_referencesTimer.start();
+                    }
+                }));
+            }
         }
     }
     QSet<TrackId> onDecks;
@@ -493,6 +690,29 @@ void RecommendationService::onTrackLoaded(const QString& group, const TrackPoint
     }
     const PendingSeek pending = it.value();
     m_pendingSeeks.erase(it);
+    if (pending.referenceTo.isValid()) {
+        const auto bank = HotcueBank::reference(pending.referenceTo);
+        CuePointer pFirst;
+        const QList<CuePointer> cues = pTrack->getCuePoints(bank);
+        for (const CuePointer& pCue : cues) {
+            if (pCue->getHotCue() >= 0 && pCue->getPosition().isValid() &&
+                    (!pFirst || pCue->getPosition() < pFirst->getPosition())) {
+                pFirst = pCue;
+            }
+        }
+        // ReferenceHotcues has switched the deck already, unless the source
+        // is not on the deck next to it.
+        if (pFirst && ReferenceHotcues::currentBank(group) == bank) {
+            const ConfigKey key(group,
+                    QStringLiteral("hotcue_%1_goto").arg(pFirst->getHotCue() + 1));
+            ControlObject::set(key, 1.0);
+            ControlObject::set(key, 0.0);
+        }
+        if (pending.play) {
+            ControlObject::set(ConfigKey(group, QStringLiteral("play")), 1.0);
+        }
+        return;
+    }
     // The start of the phrase at this position, i.e. of the intro; in engine
     // samples, two per frame. One frame inside, clear of the border.
     ControlObject::set(ConfigKey(group, QStringLiteral("phrase_goto")),
@@ -505,12 +725,23 @@ void RecommendationService::onTrackLoaded(const QString& group, const TrackPoint
     }
 }
 
+RecommendationService::PendingSeek RecommendationService::pendingSeek(
+        const Candidate& candidate, bool play) const {
+    PendingSeek pending;
+    pending.trackId = TrackId(QVariant(candidate.track.trackId));
+    pending.play = play;
+    if (candidate.reference) {
+        pending.referenceTo = m_referenceSource.trackId;
+    } else {
+        pending.startFrame = candidate.intro.startFrame();
+        pending.sourceMark = sourceMark(candidate);
+    }
+    return pending;
+}
+
 void RecommendationService::setDragged(const Candidate* pCandidate) {
     if (pCandidate) {
-        m_dragged = PendingSeek{TrackId(QVariant(pCandidate->track.trackId)),
-                pCandidate->intro.startFrame(),
-                false,
-                sourceMark(*pCandidate)};
+        m_dragged = pendingSeek(*pCandidate, false);
     } else {
         m_dragged.reset();
     }
@@ -536,8 +767,7 @@ void RecommendationService::load(
     // The seek is registered after the load is requested: requesting it
     // clears what was pending. The track arrives later, through the event
     // loop, so this is in time.
-    const PendingSeek pending{
-            trackId, candidate.intro.startFrame(), play, sourceMark(candidate)};
+    const PendingSeek pending = pendingSeek(candidate, play);
     if (group.isEmpty()) {
         m_pLibrary->slotLoadTrack(pTrack);
         setPendingSeek(QString(), pending);

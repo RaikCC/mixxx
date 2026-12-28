@@ -4,6 +4,7 @@
 #include <QPainterPath>
 
 #include "control/controlproxy.h"
+#include "mixer/referencehotcues.h"
 #include "track/track.h"
 #include "util/assert.h"
 #include "util/math.h"
@@ -508,12 +509,8 @@ WaveformMarkPointer WaveformWidgetRenderer::getCueMarkAtPoint(QPoint point) cons
 
 CuePointer WaveformWidgetRenderer::getCuePointerFromIndex(int cueIndex) const {
     if (cueIndex != Cue::kNoHotCue && m_pTrack) {
-        const QList<CuePointer> cueList = m_pTrack->getCuePoints();
-        for (const auto& pCue : cueList) {
-            if (pCue->getHotCue() == cueIndex) {
-                return pCue;
-            }
-        }
+        return m_pTrack->findHotcueByIndex(
+                cueIndex, ReferenceHotcues::currentBank(getGroup()));
     }
     return {};
 }

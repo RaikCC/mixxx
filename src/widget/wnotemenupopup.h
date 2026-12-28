@@ -64,10 +64,16 @@ class WNoteMenuPopup : public QWidget {
   private slots:
     void slotContentChanged();
     void slotReferenceChanged(int index);
+    void slotDirectionChanged(int index);
     void slotDeleteClicked();
 
   private:
     void resetDeleteConfirm();
+    /// The direction only means something together with a reference.
+    void updateDirection();
+    /// What a transition at this place of the track most likely is: into the
+    /// track in its first half, out of it in the second.
+    NoteDirection likelyDirection() const;
 
     TrackPointer m_pTrack;
     NotePointer m_pNote;
@@ -82,6 +88,7 @@ class WNoteMenuPopup : public QWidget {
     std::unique_ptr<QLabel> m_pPositionLabel;
     std::unique_ptr<QPlainTextEdit> m_pEditContent;
     std::unique_ptr<QComboBox> m_pRefCombo;
+    std::unique_ptr<QComboBox> m_pDirectionCombo;
     std::unique_ptr<QPushButton> m_pDeleteButton;
 
   protected:

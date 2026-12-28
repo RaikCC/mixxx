@@ -12,6 +12,7 @@
 #include "library/recommendations/phraseatlas.h"
 #include "library/recommendations/phraseblocks.h"
 #include "library/recommendations/phrasepairs.h"
+#include "library/recommendations/references.h"
 #include "util/db/dbconnectionpooler.h"
 
 namespace mixxx {
@@ -37,8 +38,15 @@ struct TrackInfo {
     QList<PhraseSpan> blocks;
 };
 
+/// The tracks of the library whose file is there, by their id. `condition`
+/// is appended to the WHERE clause.
+std::optional<QHash<int, TrackInfo>> readTrackInfos(
+        const QSqlDatabase& database, const QString& condition);
+
 struct Candidate {
     TrackInfo track;
+    /// Only in the tab "References", where there are no phrases.
+    std::optional<Reference> reference;
     /// What to mix out of.
     PhraseBlock source;
     /// The first groove if the track has no intro.

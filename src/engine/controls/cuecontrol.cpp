@@ -218,6 +218,82 @@ void CueControl::createControls() {
         HotcueControl* pControl = new HotcueControl(m_group, i);
         m_hotcueControls.append(pControl);
     }
+
+    if (PlayerManager::isDeckGroup(m_group)) {
+        createReferenceControls();
+    }
+}
+
+void CueControl::createReferenceControls() {
+    // 1: the hotcue controls are those of the reference hotcues.
+    m_pReferenceHotcues = std::make_unique<ControlPushButton>(
+            ConfigKey(m_group, "reference_hotcues"));
+    m_pReferenceHotcues->setButtonMode(mixxx::control::ButtonMode::Toggle);
+    // For the button in the skin. It shows three states, and a button that is
+    // connected to a toggle would step through as many.
+    m_pReferenceToggle = std::make_unique<ControlPushButton>(
+            ConfigKey(m_group, "reference_hotcues_toggle"));
+    connect(m_pReferenceToggle.get(),
+            &ControlObject::valueChanged,
+            this,
+            [this](double value) {
+                if (value > 0) {
+                    m_pReferenceHotcues->set(m_pReferenceHotcues->toBool() ? 0.0 : 1.0);
+                    // A control does not tell its owner what the owner sets.
+                    slotHotcueBankChanged();
+                }
+            },
+            Qt::DirectConnection);
+    // The id of the track on the neighbouring deck, or -1.
+    m_pReferencePartner = std::make_unique<ControlObject>(
+            ConfigKey(m_group, "reference_partner"));
+    m_pReferencePartner->set(mixxx::HotcueBank::partnerToControl(TrackId()));
+    // Whether the two tracks have any reference hotcue.
+    m_pReferenceAvailable = std::make_unique<ControlObject>(
+            ConfigKey(m_group, "reference_hotcues_available"));
+    // For the button in the skin: 0 = there are none, 1 = there are some,
+    // 2 = the deck works with them.
+    m_pReferenceStatus = std::make_unique<ControlObject>(
+            ConfigKey(m_group, "reference_hotcues_status"));
+    m_pReferenceStatus->setReadOnly();
+
+    connect(m_pReferenceHotcues.get(),
+            &ControlObject::valueChanged,
+            this,
+            &CueControl::slotHotcueBankChanged,
+            Qt::DirectConnection);
+    connect(m_pReferencePartner.get(),
+            &ControlObject::valueChanged,
+            this,
+            &CueControl::slotHotcueBankChanged,
+            Qt::DirectConnection);
+    connect(m_pReferenceAvailable.get(),
+            &ControlObject::valueChanged,
+            this,
+            &CueControl::updateReferenceStatus,
+            Qt::DirectConnection);
+}
+
+mixxx::HotcueBank CueControl::hotcueBank() const {
+    if (!m_pReferenceHotcues || !m_pReferenceHotcues->toBool()) {
+        return mixxx::HotcueBank();
+    }
+    return mixxx::HotcueBank::reference(
+            mixxx::HotcueBank::partnerFromControl(m_pReferencePartner->get()));
+}
+
+void CueControl::updateReferenceStatus() {
+    m_pReferenceStatus->forceSet(m_pReferenceHotcues->toBool() ? 2.0
+                    : m_pReferenceAvailable->toBool()          ? 1.0
+                                                               : 0.0);
+}
+
+void CueControl::slotHotcueBankChanged() {
+    updateReferenceStatus();
+    auto lock = lockMutex(&m_trackMutex);
+    // The number in focus means another hotcue now.
+    setHotcueFocusIndex(Cue::kNoHotCue);
+    loadCuesFromTrack();
 }
 
 void CueControl::connectControls() {
@@ -456,13 +532,14 @@ void CueControl::passthroughChanged(double enabled) {
 }
 
 void CueControl::setHotcueIndicesSortedByPosition(double v) {
-    if (v > 0 && m_pLoadedTrack) {
+    // Not the ordinary ones behind the back of the user.
+    if (v > 0 && m_pLoadedTrack && !hotcueBank().isReference) {
         m_pLoadedTrack->setHotcueIndicesSortedByPosition(HotcueSortMode::KeepOffsets);
     }
 }
 
 void CueControl::setHotcueIndicesSortedByPositionCompress(double v) {
-    if (v > 0 && m_pLoadedTrack) {
+    if (v > 0 && m_pLoadedTrack && !hotcueBank().isReference) {
         m_pLoadedTrack->setHotcueIndicesSortedByPosition(HotcueSortMode::RemoveOffsets);
     }
 }
@@ -589,14 +666,12 @@ void CueControl::trackLoaded(TrackPointer pNewTrack) {
         break;
     }
     case SeekOnLoadMode::FirstHotcue: {
-        mixxx::audio::FramePos firstHotcuePosition;
-        HotcueControl* pControl = m_hotcueControls.value(0, nullptr);
-        if (pControl) {
-            firstHotcuePosition = pControl->getPosition();
-            if (firstHotcuePosition.isValid()) {
-                seekOnLoad(firstHotcuePosition);
-                return;
-            }
+        // Not from the control: the deck may still be set to the reference
+        // hotcues for the pair of tracks before this one.
+        const CuePointer pFirstHotcue = pNewTrack->findHotcueByIndex(0);
+        if (pFirstHotcue && pFirstHotcue->getPosition().isValid()) {
+            seekOnLoad(pFirstHotcue->getPosition());
+            return;
         }
         break;
     }
@@ -644,7 +719,7 @@ void CueControl::loadCuesFromTrack() {
     CuePointer pIntroCue;
     CuePointer pOutroCue;
 
-    const QList<CuePointer> cues = m_pLoadedTrack->getCuePoints();
+    const QList<CuePointer> cues = m_pLoadedTrack->getCuePoints(hotcueBank());
     for (const auto& pCue : cues) {
         switch (pCue->getType()) {
         case mixxx::CueType::MainCue:
@@ -872,6 +947,12 @@ void CueControl::hotcueSet(HotcueControl* pControl, double value, HotcueSetMode 
         return;
     }
 
+    const mixxx::HotcueBank bank = hotcueBank();
+    if (!bank.canHoldCues()) {
+        // Reference hotcues, but there is no track to refer to.
+        return;
+    }
+
     // Note: the cue is just detached from the hotcue control
     // It remains in the database for later use
     // TODO: find a rule, that allows us to delete the cue as well
@@ -976,7 +1057,8 @@ void CueControl::hotcueSet(HotcueControl* pControl, double value, HotcueSetMode 
             hotcueIndex,
             cueStartPosition,
             cueEndPosition,
-            color);
+            color,
+            bank);
 
     // Note: createAndAddCue() emits cuesUpdated() connected to loadCuesFromTrack()
     // updating pControl with the created Cue.
@@ -1089,6 +1171,9 @@ void CueControl::hotcueCueLoop(HotcueControl* pControl, double value) {
     CuePointer pCue = pControl->getCue();
 
     if (!pCue || !pCue->getPosition().isValid()) {
+        if (!hotcueBank().canHoldCues()) {
+            return;
+        }
         hotcueSet(pControl, value, HotcueSetMode::Cue);
         pCue = pControl->getCue();
         VERIFY_OR_DEBUG_ASSERT(pCue && pCue->getPosition().isValid()) {
@@ -1257,7 +1342,7 @@ void CueControl::hotcueSwap(HotcueControl* pControl, double v) {
         return;
     }
 
-    m_pLoadedTrack->swapHotcues(pCue->getHotCue(), newCuenum);
+    m_pLoadedTrack->swapHotcues(pCue->getHotCue(), newCuenum, hotcueBank());
 }
 
 void CueControl::hotcuePositionChanged(

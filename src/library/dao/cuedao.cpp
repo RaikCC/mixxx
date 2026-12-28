@@ -35,6 +35,12 @@ inline QString labelFromQVariant(const QVariant& value) {
     }
 }
 
+/// `ref_track_id` only exists in the table of the reference hotcues.
+TrackId refTrackIdFromRow(const QSqlRecord& row) {
+    const int column = row.indexOf("ref_track_id");
+    return column < 0 ? TrackId() : TrackId(row.value(column));
+}
+
 CuePointer cueFromRow(const QSqlRecord& row) {
     const auto id = DbId(row.value(row.indexOf("id")));
     TrackId trackId(row.value(row.indexOf("track_id")));
@@ -68,19 +74,28 @@ CuePointer cueFromRow(const QSqlRecord& row) {
             lengthFrames,
             hotcue,
             label,
-            *color));
+            *color,
+            refTrackIdFromRow(row)));
     return pCue;
 }
 
 } // namespace
 
 QList<CuePointer> CueDAO::getCuesForTrack(TrackId trackId) const {
+    return getCues(QStringLiteral(CUE_TABLE), trackId);
+}
+
+QList<CuePointer> CueDAO::getReferenceCuesForTrack(TrackId trackId) const {
+    return getCues(QStringLiteral(REFERENCE_CUE_TABLE), trackId);
+}
+
+QList<CuePointer> CueDAO::getCues(const QString& table, TrackId trackId) const {
     //qDebug() << "CueDAO::getCuesForTrack" << QThread::currentThread() << m_database.connectionName();
     QList<CuePointer> cues;
 
     FwdSqlQuery query(
             m_database,
-            QStringLiteral("SELECT * FROM " CUE_TABLE " WHERE track_id=:id"));
+            QStringLiteral("SELECT * FROM %1 WHERE track_id=:id").arg(table));
     DEBUG_ASSERT(
             query.isPrepared() &&
             !query.hasError());
@@ -92,7 +107,8 @@ QList<CuePointer> CueDAO::getCuesForTrack(TrackId trackId) const {
         DEBUG_ASSERT(!"failed query");
         return cues;
     }
-    QMap<int, CuePointer> hotCuesByNumber;
+    // Each partner has its own set of numbers.
+    QMap<std::pair<TrackId, int>, CuePointer> hotCuesByNumber;
     while (query.next()) {
         CuePointer pCue = cueFromRow(query.record());
         if (!pCue) {
@@ -100,7 +116,7 @@ QList<CuePointer> CueDAO::getCuesForTrack(TrackId trackId) const {
         }
         int hotCueNumber = pCue->getHotCue();
         if (hotCueNumber != Cue::kNoHotCue) {
-            const auto pDuplicateCue = hotCuesByNumber.take(hotCueNumber);
+            const auto pDuplicateCue = hotCuesByNumber.take({pCue->getRefTrackId(), hotCueNumber});
             if (pDuplicateCue) {
                 kLogger.warning()
                         << "Dropping hot cue"
@@ -109,7 +125,7 @@ QList<CuePointer> CueDAO::getCuesForTrack(TrackId trackId) const {
                         << hotCueNumber;
                 cues.removeOne(pDuplicateCue);
             }
-            hotCuesByNumber.insert(hotCueNumber, pCue);
+            hotCuesByNumber.insert({pCue->getRefTrackId(), hotCueNumber}, pCue);
         }
         cues.push_back(pCue);
     }
@@ -131,15 +147,19 @@ bool CueDAO::deleteCuesForTrack(TrackId trackId) const {
 
 bool CueDAO::deleteCuesForTracks(const QList<TrackId>& trackIds) const {
     qDebug() << "CueDAO::deleteCuesForTracks" << QThread::currentThread() << m_database.connectionName();
+    return deleteCues(QStringLiteral(CUE_TABLE), trackIds) &&
+            deleteCues(QStringLiteral(REFERENCE_CUE_TABLE), trackIds);
+}
 
+bool CueDAO::deleteCues(const QString& table, const QList<TrackId>& trackIds) const {
     QStringList idList;
     for (const auto& trackId: trackIds) {
         idList << trackId.toString();
     }
 
     QSqlQuery query(m_database);
-    query.prepare(QStringLiteral("DELETE FROM " CUE_TABLE " WHERE track_id in (%1)")
-                  .arg(idList.join(",")));
+    query.prepare(QStringLiteral("DELETE FROM %1 WHERE track_id in (%2)")
+                          .arg(table, idList.join(",")));
     if (query.exec()) {
         return true;
     } else {
@@ -154,27 +174,41 @@ bool CueDAO::saveCue(TrackId trackId, Cue* cue) const {
         return false;
     }
 
+    const bool isReference = cue->getRefTrackId().isValid();
+    const QString table = isReference
+            ? QStringLiteral(REFERENCE_CUE_TABLE)
+            : QStringLiteral(CUE_TABLE);
+
     // Prepare query
     QSqlQuery query(m_database);
     if (cue->getId().isValid()) {
-        // Update cue
-        query.prepare(QStringLiteral("UPDATE " CUE_TABLE " SET "
-                        "track_id=:track_id,"
-                        "type=:type,"
-                        "position=:position,"
-                        "length=:length,"
-                        "hotcue=:hotcue,"
-                        "label=:label,"
-                        "color=:color"
-                        " WHERE id=:id"));
+        // Update cue. The partner of a reference hotcue never changes.
+        query.prepare(QStringLiteral("UPDATE %1 SET "
+                                     "track_id=:track_id,"
+                                     "type=:type,"
+                                     "position=:position,"
+                                     "length=:length,"
+                                     "hotcue=:hotcue,"
+                                     "label=:label,"
+                                     "color=:color"
+                                     " WHERE id=:id")
+                              .arg(table));
         query.bindValue(":id", cue->getId().toVariant());
+    } else if (isReference) {
+        query.prepare(QStringLiteral(
+                "INSERT INTO %1 (track_id, ref_track_id, type, position, "
+                "length, hotcue, label, color) VALUES (:track_id, "
+                ":ref_track_id, :type, :position, :length, :hotcue, :label, "
+                ":color)")
+                              .arg(table));
+        query.bindValue(":ref_track_id", cue->getRefTrackId().toVariant());
     } else {
         // New cue
-        query.prepare(
-                QStringLiteral("INSERT INTO " CUE_TABLE
-                               " (track_id, type, position, length, hotcue, "
-                               "label, color) VALUES (:track_id, :type, "
-                               ":position, :length, :hotcue, :label, :color)"));
+        query.prepare(QStringLiteral(
+                "INSERT INTO %1 (track_id, type, position, length, hotcue, "
+                "label, color) VALUES (:track_id, :type, "
+                ":position, :length, :hotcue, :label, :color)")
+                              .arg(table));
     }
 
     // Bind values and execute query
@@ -204,6 +238,18 @@ bool CueDAO::saveCue(TrackId trackId, Cue* cue) const {
 void CueDAO::saveTrackCues(
         TrackId trackId,
         const QList<CuePointer>& cueList) const {
+    saveCues(QStringLiteral(CUE_TABLE), trackId, cueList);
+}
+
+void CueDAO::saveTrackReferenceCues(
+        TrackId trackId,
+        const QList<CuePointer>& cueList) const {
+    saveCues(QStringLiteral(REFERENCE_CUE_TABLE), trackId, cueList);
+}
+
+void CueDAO::saveCues(const QString& table,
+        TrackId trackId,
+        const QList<CuePointer>& cueList) const {
     DEBUG_ASSERT(trackId.isValid());
     QStringList cueIds;
     cueIds.reserve(cueList.size());
@@ -224,8 +270,8 @@ void CueDAO::saveTrackCues(
     // Delete orphaned cues
     FwdSqlQuery query(
             m_database,
-            QStringLiteral("DELETE FROM " CUE_TABLE " WHERE track_id=:track_id AND id NOT IN (%1)")
-                    .arg(cueIds.join(QChar(','))));
+            QStringLiteral("DELETE FROM %1 WHERE track_id=:track_id AND id NOT IN (%2)")
+                    .arg(table, cueIds.join(QChar(','))));
     DEBUG_ASSERT(
             query.isPrepared() &&
             !query.hasError());

@@ -12,6 +12,7 @@
 #include "library/dao/libraryhashdao.h"
 #include "library/dao/notesdao.h"
 #include "library/dao/phrasesdao.h"
+#include "library/dao/referencesdao.h"
 #include "library/dao/playlistdao.h"
 #include "library/dao/trackdao.h"
 #include "library/trackset/crate/cratestorage.h"
@@ -73,6 +74,10 @@ class TrackCollection : public QObject,
     NotesDAO& getNotesDAO() {
         DEBUG_ASSERT_QOBJECT_THREAD_AFFINITY(this);
         return m_notesDao;
+    }
+    ReferencesDAO& getReferencesDAO() {
+        DEBUG_ASSERT_QOBJECT_THREAD_AFFINITY(this);
+        return m_referencesDao;
     }
 
     void connectTrackSource(QSharedPointer<BaseTrackCache> pTrackSource);
@@ -158,6 +163,8 @@ class TrackCollection : public QObject,
     FRIEND_TEST(TrackDAOTest, detectMovedTracks);
     FRIEND_TEST(TrackDAOTest, bpmLockPreservedForTrackWithoutBeats);
     FRIEND_TEST(TrackDAOTest, etaNotesPersistedAcrossReload);
+    FRIEND_TEST(TrackDAOTest, noteDirectionPersistedAcrossReload);
+    FRIEND_TEST(TrackDAOTest, referenceCuesPersistedAcrossReload);
     FRIEND_TEST(TrackDAOTest, phrasesPersistedAcrossReload);
     FRIEND_TEST(TrackDAOTest, phrasesInFrontOfTheTrackPersisted);
     FRIEND_TEST(TrackDAOTest, sessionPlayedSurvivesReloadingTheTrack);
@@ -185,6 +192,7 @@ class TrackCollection : public QObject,
     CueDAO m_cueDao;
     NotesDAO m_notesDao;
     PhrasesDAO m_phrasesDao;
+    ReferencesDAO m_referencesDao;
     DirectoryDAO m_directoryDao;
     AnalysisDao m_analysisDao;
     LibraryHashDAO m_libraryHashDao;

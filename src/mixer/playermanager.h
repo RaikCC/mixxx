@@ -27,6 +27,7 @@ class Sampler;
 class SamplerBank;
 class SoundManager;
 class ControlProxy;
+class ReferenceHotcues;
 
 // For mocking PlayerManager
 class PlayerManagerInterface : public QObject {
@@ -304,6 +305,7 @@ class PlayerManager : public PlayerManagerInterface {
     TrackId m_lastEjectedTrackId;
 
     QList<Deck*> m_decks;
+    parented_ptr<ReferenceHotcues> m_pReferenceHotcues;
     QList<Sampler*> m_samplers;
     QList<PreviewDeck*> m_previewDecks;
     QList<Microphone*> m_microphones;

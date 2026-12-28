@@ -31,7 +31,7 @@ constexpr int kKeyBarSpace = 8;
 
 /// Room for a play button on every block.
 constexpr int kMinBlockWidth = 11;
-constexpr int kMinBlocksColumnWidth = 110;
+constexpr int kMinStretchedColumnWidth = 110;
 
 /// The area of the blocks within their cell.
 QRect blocksRect(const QRect& cell) {
@@ -317,20 +317,52 @@ void WRecommendationTableView::setMessage(const QString& message) {
     }
 }
 
-void WRecommendationTableView::fitBlocksColumn() {
+void WRecommendationTableView::fitStretchedColumn() {
+    const int stretched = m_pModel->stretchedColumn();
     int others = 0;
     for (int column = 0; column < RecommendationModel::NumColumns; ++column) {
-        if (column != RecommendationModel::ColumnBlocks) {
+        if (column != stretched) {
             others += columnWidth(column);
         }
     }
-    setColumnWidth(RecommendationModel::ColumnBlocks,
-            std::max(kMinBlocksColumnWidth, viewport()->width() - others));
+    setColumnWidth(stretched,
+            std::max(kMinStretchedColumnWidth, viewport()->width() - others));
+}
+
+void WRecommendationTableView::finishEditing() {
+    if (state() == QAbstractItemView::EditingState) {
+        // The editor stores its text and closes when it loses the focus.
+        setFocus();
+    }
+    m_pModel->setEditing(false);
+}
+
+bool WRecommendationTableView::edit(
+        const QModelIndex& index, EditTrigger trigger, QEvent* pEvent) {
+    const bool result = QTableView::edit(index, trigger, pEvent);
+    if (state() == QAbstractItemView::EditingState) {
+        m_pModel->setEditing(true);
+    }
+    return result;
+}
+
+void WRecommendationTableView::closeEditor(
+        QWidget* pEditor, QAbstractItemDelegate::EndEditHint hint) {
+    QTableView::closeEditor(pEditor, hint);
+    // Later: Qt is not done with the cell yet, and the rows may change now.
+    QMetaObject::invokeMethod(
+            this,
+            [this]() {
+                if (state() != QAbstractItemView::EditingState) {
+                    m_pModel->setEditing(false);
+                }
+            },
+            Qt::QueuedConnection);
 }
 
 void WRecommendationTableView::resizeEvent(QResizeEvent* pEvent) {
     QTableView::resizeEvent(pEvent);
-    fitBlocksColumn();
+    fitStretchedColumn();
 }
 
 int WRecommendationTableView::blockAt(const QModelIndex& index, const QPoint& pos) const {
@@ -429,7 +461,8 @@ void WRecommendationTableView::focusInEvent(QFocusEvent* pEvent) {
 
 void WRecommendationTableView::keyPressEvent(QKeyEvent* pEvent) {
     if (pEvent->key() == Qt::Key_Return || pEvent->key() == Qt::Key_Enter) {
-        if (selectedRow() >= 0) {
+        // The editor of a cell passes the key on after it has stored its text.
+        if (selectedRow() >= 0 && state() != QAbstractItemView::EditingState) {
             emit candidateActivated(selectedRow());
         }
         pEvent->accept();
@@ -473,6 +506,11 @@ void WRecommendationTableView::mouseDoubleClickEvent(QMouseEvent* pEvent) {
             index.column() == RecommendationModel::ColumnBlocks) {
         // Two quick clicks, not a load.
         mousePressEvent(pEvent);
+        return;
+    }
+    if (pEvent->button() == Qt::LeftButton &&
+            m_pModel->flags(index).testFlag(Qt::ItemIsEditable)) {
+        edit(index);
         return;
     }
     if (pEvent->button() == Qt::LeftButton && m_pModel->candidate(index.row())) {

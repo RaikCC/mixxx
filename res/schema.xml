@@ -643,4 +643,42 @@ reapplying those migrations.
       CREATE INDEX IF NOT EXISTS idx_track_phrases_track_id ON track_phrases (track_id);
     </sql>
   </revision>
+  <revision version="43" min_compatible="3">
+    <description>
+      References between two tracks: the direction of a transition note, a set
+      of hotcues for each pair of tracks, and one line of text about each
+      relation of two tracks.
+      Backwards compatible: older Mixxx versions ignore the new tables. They
+      leave the new column alone when they change a note, and notes they add
+      get the default (min_compatible=3).
+      <!-- See src/track/note.h, src/track/hotcuebank.h and
+           src/library/dao/referencesdao.h -->
+    </description>
+    <sql>
+      <!-- NoteDirection: 0 = other, 1 = outgoing, 2 = incoming -->
+      ALTER TABLE track_notes ADD COLUMN direction INTEGER DEFAULT 0 NOT NULL;
+      <!-- Like the cues table, for hotcues of track_id that only apply while
+           ref_track_id is on the other deck. -->
+      CREATE TABLE IF NOT EXISTS track_reference_cues (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        track_id INTEGER NOT NULL REFERENCES library(id),
+        ref_track_id INTEGER NOT NULL REFERENCES library(id),
+        type INTEGER DEFAULT 0 NOT NULL,
+        position REAL DEFAULT -1 NOT NULL,
+        length REAL DEFAULT 0 NOT NULL,
+        hotcue INTEGER DEFAULT -1 NOT NULL,
+        label TEXT DEFAULT '' NOT NULL,
+        color INTEGER DEFAULT 4294901760 NOT NULL);
+      CREATE INDEX IF NOT EXISTS idx_track_reference_cues_track_id ON track_reference_cues (track_id);
+      CREATE INDEX IF NOT EXISTS idx_track_reference_cues_ref_track_id ON track_reference_cues (ref_track_id);
+      <!-- mixxx::recommendations::Relation: 0 = misc, 1 = ref_track_id follows
+           track_id, 2 = ref_track_id precedes track_id -->
+      CREATE TABLE IF NOT EXISTS track_reference_texts (
+        track_id INTEGER NOT NULL REFERENCES library(id),
+        ref_track_id INTEGER NOT NULL REFERENCES library(id),
+        relation INTEGER NOT NULL,
+        content TEXT DEFAULT '' NOT NULL,
+        PRIMARY KEY (track_id, ref_track_id, relation));
+    </sql>
+  </revision>
 </schema>

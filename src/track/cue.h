@@ -9,6 +9,7 @@
 #include "audio/frame.h"
 #include "audio/types.h"
 #include "track/cueinfo.h"
+#include "track/trackid.h"
 #include "util/color/rgbcolor.h"
 #include "util/db/dbid.h"
 
@@ -46,7 +47,8 @@ class Cue : public QObject {
             mixxx::audio::FrameDiff_t length,
             int hotCue,
             const QString& label,
-            mixxx::RgbColor color);
+            mixxx::RgbColor color,
+            TrackId refTrackId = TrackId());
 
     /// Initialize new cue points
     Cue(
@@ -54,12 +56,19 @@ class Cue : public QObject {
             int hotCueIndex,
             mixxx::audio::FramePos startPosition,
             mixxx::audio::FramePos endPosition,
-            mixxx::RgbColor color);
+            mixxx::RgbColor color,
+            TrackId refTrackId = TrackId());
 
     ~Cue() override = default;
 
     bool isDirty() const;
     DbId getId() const;
+
+    /// Only valid for reference hotcues (see track/hotcuebank.h): the track
+    /// this one is mixed with where the hotcue applies.
+    TrackId getRefTrackId() const {
+        return m_refTrackId;
+    }
 
     mixxx::CueType getType() const;
     void setType(mixxx::CueType type);
@@ -108,6 +117,7 @@ class Cue : public QObject {
     int m_iHotCue;
     QString m_label;
     mixxx::RgbColor m_color;
+    const TrackId m_refTrackId;
 
     friend class Track;
     friend class CueDAO;

@@ -52,7 +52,7 @@ constexpr int kDefaultTargetRange = 30;
 constexpr double kDefaultTempoLimit = 6.0;
 
 constexpr int kDefaultWidths[RecommendationModel::NumColumns] = {
-        32, 24, 150, 110, 46, 48, 56, 124, 60, 36, 48, 48, 200, 48};
+        32, 24, 150, 110, 46, 48, 56, 124, 60, 36, 48, 48, 200, 48, 200};
 
 constexpr int kCoverSize = 28;
 
@@ -160,6 +160,10 @@ WRecommendationPanel::WRecommendationPanel(QWidget* pParent,
     m_pTabs->setTabToolTip(3,
             tr("Two grooves or drops at the same time, sorted by how alike "
                "their timbre is"));
+    m_pTabs->addTab(tr("References"));
+    m_pTabs->setTabToolTip(4,
+            tr("The tracks you have connected with this one, by an ETA note "
+               "that refers to the other track or by reference hotcues"));
 
     auto* pHeader = new QFrame(this);
     pHeader->setObjectName(QStringLiteral("RecommendationHeader"));
@@ -297,8 +301,8 @@ WRecommendationPanel::WRecommendationPanel(QWidget* pParent,
                 if (newSize > 0) {
                     m_columnWidths[column] = newSize;
                 }
-                if (column != RecommendationModel::ColumnBlocks) {
-                    m_pTable->fitBlocksColumn();
+                if (column != m_pModel->stretchedColumn()) {
+                    m_pTable->fitStretchedColumn();
                 }
                 saveColumns();
             });
@@ -358,6 +362,10 @@ WRecommendationPanel::WRecommendationPanel(QWidget* pParent,
             &RecommendationService::pairsChanged,
             this,
             &WRecommendationPanel::updateMessage);
+    connect(m_pService,
+            &RecommendationService::referencesChanged,
+            this,
+            &WRecommendationPanel::updateReferencesTitle);
 
     m_pLive->setChecked(m_pConfig->getValue(kLiveKey, false));
     m_pModel->setLive(m_pLive->isChecked());
@@ -502,22 +510,29 @@ void WRecommendationPanel::activate(int row) {
 
 void WRecommendationPanel::slotTabChanged(int index) {
     const auto tab = static_cast<RecommendationTab>(index);
+    m_pTable->finishEditing();
     m_pConfig->setValue(kTabKey, index);
+    const bool isPairs = tab == RecommendationTab::Blend ||
+            tab == RecommendationTab::Layer || tab == RecommendationTab::Groove;
     for (QWidget* pWidget : std::initializer_list<QWidget*>{m_pLive,
                  m_pOnlyLong,
                  m_pTargetRangeDown,
                  m_pTargetRange,
                  m_pTargetRangeUp}) {
-        pWidget->setVisible(tab != RecommendationTab::OutroIntro);
+        pWidget->setVisible(isPairs);
     }
+    // The user has chosen these tracks, whatever their tempo.
+    m_pTempoMode->setVisible(tab != RecommendationTab::References);
+    m_pTempoLimit->setVisible(tab != RecommendationTab::References);
     // The stop button goes with the rows.
     m_pService->preview()->stop();
+    m_pService->setReferencesShown(tab == RecommendationTab::References);
     m_pModel->setTab(tab);
     for (int column = 0; column < RecommendationModel::NumColumns; ++column) {
         m_pTable->setColumnHidden(column, !m_pModel->isColumnUsed(column));
     }
-    m_pTable->fitBlocksColumn();
-    m_pService->setPairsWanted(tab != RecommendationTab::OutroIntro);
+    m_pTable->fitStretchedColumn();
+    m_pService->setPairsWanted(isPairs);
     updateMessage();
 }
 
@@ -576,7 +591,22 @@ void WRecommendationPanel::updateSelected() {
             isVisible() ? m_pModel->candidate(m_pTable->selectedRow()) : nullptr);
 }
 
+void WRecommendationPanel::updateReferencesTitle() {
+    const std::optional<int> count = m_pService->numReferences();
+    m_pTabs->setTabText(static_cast<int>(RecommendationTab::References),
+            count ? tr("References (%1)").arg(*count) : tr("References"));
+}
+
 void WRecommendationPanel::updateMessage() {
+    if (m_pModel->tab() == RecommendationTab::References) {
+        // The atlas has no part in it.
+        m_pTable->setMessage(m_pService->source().deck == 0
+                        ? tr("Load a track to a deck to see its references.")
+                        : tr("No references yet. An ETA note that refers to "
+                             "another track makes one, and so do reference "
+                             "hotcues."));
+        return;
+    }
     const auto& recommendations = m_pService->recommendations();
     QString message;
     switch (recommendations.atlasStatus) {
@@ -617,9 +647,9 @@ void WRecommendationPanel::restoreColumns() {
             m_pConfig->getValueString(kColumnsKey).split(QLatin1Char(','));
     // From before there were columns for pairs of phrases, one for the check
     // mark and, first of all, one for the blocks.
-    if (stored.size() >= RecommendationModel::NumColumns - 5 &&
-            stored.size() < RecommendationModel::NumColumns) {
-        const auto missing = RecommendationModel::NumColumns - stored.size();
+    constexpr int kWithPairs = RecommendationModel::ColumnReferenceNote;
+    if (stored.size() >= kWithPairs - 5 && stored.size() < kWithPairs) {
+        const auto missing = kWithPairs - stored.size();
         if (missing >= 4) {
             stored.insert(RecommendationModel::ColumnSession, QStringLiteral("0"));
         }
@@ -631,6 +661,10 @@ void WRecommendationPanel::restoreColumns() {
         if (missing == 5) {
             stored.insert(RecommendationModel::ColumnBlocks, QStringLiteral("0"));
         }
+    }
+    if (stored.size() == kWithPairs) {
+        // From before there was the tab "References".
+        stored.append(QStringLiteral("0"));
     }
     m_columnWidths.resize(RecommendationModel::NumColumns);
     for (int column = 0; column < RecommendationModel::NumColumns; ++column) {
@@ -644,7 +678,7 @@ void WRecommendationPanel::restoreColumns() {
         m_columnWidths[column] = width;
         m_pTable->setColumnWidth(column, width);
     }
-    m_pTable->fitBlocksColumn();
+    m_pTable->fitStretchedColumn();
 }
 
 void WRecommendationPanel::saveColumns() {

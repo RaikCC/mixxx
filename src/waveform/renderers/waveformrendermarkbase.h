@@ -4,8 +4,11 @@
 
 #include "skin/legacy/skincontext.h"
 #include "util/class.h"
+#include "util/parented_ptr.h"
 #include "waveform/renderers/waveformmarkset.h"
 #include "waveform/renderers/waveformrendererabstract.h"
+
+class ControlProxy;
 
 class WaveformRenderMarkBase : public QObject, public WaveformRendererAbstract {
     Q_OBJECT
@@ -49,8 +52,13 @@ class WaveformRenderMarkBase : public QObject, public WaveformRendererAbstract {
   private:
     const bool m_updateImagesImmediately;
 
+    /// The deck can switch between two sets of hotcues for the same track.
+    void watchHotcueBank();
     void updateMarksFromCues();
     void updateMarks();
+
+    parented_ptr<ControlProxy> m_pIsReference;
+    parented_ptr<ControlProxy> m_pReferencePartner;
 
   private:
     virtual void updateMarkImage(WaveformMarkPointer pMark) = 0;

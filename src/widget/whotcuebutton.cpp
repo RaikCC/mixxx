@@ -10,6 +10,7 @@
 #include <QMouseEvent>
 
 #include "mixer/playerinfo.h"
+#include "mixer/referencehotcues.h"
 #include "moc_whotcuebutton.cpp"
 #include "skin/legacy/skincontext.h"
 #include "track/track.h"
@@ -132,14 +133,8 @@ void WHotcueButton::mousePressEvent(QMouseEvent* pEvent) {
                 return;
             }
 
-            CuePointer pHotCue;
-            const QList<CuePointer> cueList = pTrack->getCuePoints();
-            for (const auto& pCue : cueList) {
-                if (pCue->getHotCue() == m_hotcue) {
-                    pHotCue = pCue;
-                    break;
-                }
-            }
+            const CuePointer pHotCue = pTrack->findHotcueByIndex(
+                    m_hotcue, ReferenceHotcues::currentBank(m_group));
             if (!pHotCue) {
                 return;
             }
@@ -233,7 +228,9 @@ void WHotcueButton::dropEvent(QDropEvent* pEvent) {
                     this,
                     QList<int>{m_hotcue, kMainCueIndex},
                     &dragData)) {
-        pTrack->swapHotcues(dragData.hotcue, m_hotcue);
+        pTrack->swapHotcues(dragData.hotcue,
+                m_hotcue,
+                ReferenceHotcues::currentBank(m_group));
     } else {
         pEvent->ignore();
     }

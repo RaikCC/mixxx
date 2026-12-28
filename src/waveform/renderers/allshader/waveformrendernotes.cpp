@@ -156,6 +156,14 @@ QString markdownInlineToHtml(const QString& line) {
     return html;
 }
 
+// What is shown of a note: its content, with a symbol for the direction. All
+// caches compare this text, so a new direction shows at once.
+QString displayedText(const Note& note) {
+    const QString symbol = noteDirectionSymbol(note.getDirection());
+    const QString content = note.getContent();
+    return symbol.isEmpty() ? content : symbol + QChar(' ') + content;
+}
+
 // Builds the HTML for a note's content: each editor line (split on '\n', kept
 // as the user typed it -- concept section 10) becomes one HTML line joined with
 // <br>, with inline markdown applied. Empty content gets a placeholder.
@@ -499,7 +507,7 @@ void allshader::WaveformRenderNotes::rebuildLabels(const QList<NotePointer>& not
     for (int i = 0; i < static_cast<int>(notes.size()); ++i) {
         const EtaNoteColorScheme& scheme = schemes[i].value_or(m_ownScheme);
         auto pNode = std::make_unique<NoteLabelNode>(
-                pContext, bakeLabel(notes[i]->getContent(), scheme, devicePixelRatio));
+                pContext, bakeLabel(displayedText(*notes[i]), scheme, devicePixelRatio));
         m_labelNodes.push_back(pNode.get());
         m_pLabelNodesParent->appendChildNode(std::move(pNode));
     }
@@ -618,7 +626,7 @@ void allshader::WaveformRenderNotes::update() {
     QStringList contents;
     contents.reserve(notes.size());
     for (const auto& pNote : notes) {
-        contents.append(pNote->getContent());
+        contents.append(displayedText(*pNote));
     }
     if (contents != m_cachedContents ||
             devicePixelRatio != m_cachedDevicePixelRatio ||
@@ -853,7 +861,7 @@ void allshader::WaveformRenderNotes::update() {
     for (int k = 0; k < static_cast<int>(items.size()); ++k) {
         const EtaItem& item = items[k];
         const float opacity = item.passed ? m_etaAfterglowOpacity : 1.f;
-        const QString content = notes[item.noteIndex]->getContent();
+        const QString content = displayedText(*notes[item.noteIndex]);
 
         float totalWidth = m_etaNoteWidthPx;
         if (!fixedWidth) {

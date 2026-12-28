@@ -1355,6 +1355,7 @@ add_library(
   src/library/dao/cuedao.cpp
   src/library/dao/notesdao.cpp
   src/library/dao/phrasesdao.cpp
+  src/library/dao/referencesdao.cpp
   src/library/recommendations/phraseatlas.cpp
   src/library/recommendations/phraseatlasindex.cpp
   src/library/recommendations/phraseblocks.cpp
@@ -1365,6 +1366,7 @@ add_library(
   src/library/recommendations/recommendationmodel.cpp
   src/library/recommendations/recommendationservice.cpp
   src/library/recommendations/recommendationworker.cpp
+  src/library/recommendations/references.cpp
   src/library/dao/directorydao.cpp
   src/library/dao/libraryhashdao.cpp
   src/library/dao/playlistdao.cpp
@@ -1466,6 +1468,7 @@ add_library(
   src/mixer/microphone.cpp
   src/mixer/playerinfo.cpp
   src/mixer/playermanager.cpp
+  src/mixer/referencehotcues.cpp
   src/mixer/previewdeck.cpp
   src/mixer/sampler.cpp
   src/mixer/samplerbank.cpp
@@ -2838,6 +2841,7 @@ if(BUILD_TESTING)
     src/test/phraseprogram_test.cpp
     src/test/phraseprogramsteps_test.cpp
     src/test/recommendations_test.cpp
+    src/test/referencehotcues_test.cpp
     src/test/trackexport_test.cpp
     src/test/trackmetadata_test.cpp
     src/test/trackmetadataexport_test.cpp

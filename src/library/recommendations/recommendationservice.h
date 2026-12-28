@@ -63,8 +63,9 @@ class RecommendationService : public QObject {
     /// Recommendations are only asked for while someone looks at them.
     void setActive(bool active);
 
+    /// The track the list is for that is shown at the moment.
     const Source& source() const {
-        return m_source;
+        return m_areReferencesShown ? m_referenceSource : m_source;
     }
     const Recommendations& recommendations() const {
         return m_recommendations;
@@ -91,6 +92,24 @@ class RecommendationService : public QObject {
     double sourceFrame() const {
         return m_sourceFrame;
     }
+
+    /// The tab "References" has a source of its own: if nothing plays, it is
+    /// the track that was loaded last.
+    void setReferencesShown(bool shown);
+    /// The tracks the user has connected with the source of that tab, in
+    /// the order of the list. Known while the panel is active, whichever tab
+    /// it shows.
+    const QList<Candidate>& references() const {
+        return m_references;
+    }
+    /// How many different tracks these are; nothing without a source.
+    std::optional<int> numReferences() const;
+    /// Stores the "Reference Note". `shown` are the relations the list has a
+    /// row for: texts of the others are part of the one for Misc.
+    bool setReferenceText(int sourceId,
+            const Reference& reference,
+            const QSet<Relation>& shown,
+            const QString& text);
 
     Thumb thumb(const Candidate& candidate) const;
     /// `context`: see PhraseThumbs::set().
@@ -125,6 +144,7 @@ class RecommendationService : public QObject {
     void currentBpmChanged();
     void recommendationsChanged();
     void pairsChanged();
+    void referencesChanged();
     /// The source deck has left a phrase behind, or gone back.
     void sourcePhraseChanged();
     void thumbsChanged();
@@ -154,6 +174,9 @@ class RecommendationService : public QObject {
         bool play{false};
         /// What the track was chosen for.
         PhraseMatchMarks::Mark sourceMark;
+        /// From the tab "References": the source track. The start is the
+        /// first reference hotcue for it, if there is one.
+        TrackId referenceTo;
     };
 
     void addDeckControls();
@@ -161,7 +184,16 @@ class RecommendationService : public QObject {
     void clearChosenPhrase();
     /// Whether the chosen phrase is still on its deck.
     bool isChosenPhraseLoaded() const;
+    /// The deck that leads, 0 if nothing plays.
+    int playingDeck();
     int pickSourceDeck();
+    int pickReferenceDeck();
+    /// Whether the source has to be another one now.
+    bool isNewSource(const Source& source, int deck, int* pNextDeck) const;
+    Source makeSource(int deck, const TrackPointer& pTrack) const;
+    void setReferenceSource(int deck, const TrackPointer& pTrack);
+    void readReferences();
+    PendingSeek pendingSeek(const Candidate& candidate, bool play) const;
     PhraseMatchMarks::Mark sourceMark(const Candidate& candidate) const;
     void setSource(int deck, const TrackPointer& pTrack);
     void request();
@@ -183,6 +215,7 @@ class RecommendationService : public QObject {
     QTimer m_tickTimer;
     QTimer m_atlasTimer;
     QTimer m_phrasesTimer;
+    QTimer m_referencesTimer;
 
     std::vector<std::unique_ptr<DeckControls>> m_decks;
     bool m_isActive{false};
@@ -196,6 +229,12 @@ class RecommendationService : public QObject {
     std::optional<ChosenPhrase> m_chosen;
     Source m_source;
     Recommendations m_recommendations;
+    bool m_areReferencesShown{false};
+    Source m_referenceSource;
+    int m_nextReferenceDeck{0};
+    /// 1-based, the last one at the end.
+    QList<int> m_loadedDecks;
+    QList<Candidate> m_references;
     bool m_arePairsWanted{false};
     PhrasePairs m_pairs;
     double m_sourceFrame{0.0};

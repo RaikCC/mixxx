@@ -14,6 +14,7 @@
 #include "control/controlproxy.h"
 #include "engine/engine.h"
 #include "mixer/playermanager.h"
+#include "mixer/referencehotcues.h"
 #include "moc_woverview.cpp"
 #include "preferences/colorpalettesettings.h"
 #include "track/phrase.h"
@@ -109,6 +110,18 @@ WOverview::WOverview(
             this);
     m_pTypeControl->connectValueChanged(this, &WOverview::slotTypeControlChanged);
     slotTypeControlChanged(m_pTypeControl->get());
+
+    // The deck can switch between two sets of hotcues for the same track.
+    m_pIsReferenceControl = make_parented<ControlProxy>(m_group,
+            QStringLiteral("reference_hotcues"),
+            this,
+            ControlFlag::AllowMissingOrInvalid);
+    m_pIsReferenceControl->connectValueChanged(this, &WOverview::receiveCuesUpdated);
+    m_pReferencePartnerControl = make_parented<ControlProxy>(m_group,
+            QStringLiteral("reference_partner"),
+            this,
+            ControlFlag::AllowMissingOrInvalid);
+    m_pReferencePartnerControl->connectValueChanged(this, &WOverview::receiveCuesUpdated);
 
     m_pMinuteMarkersControl = make_parented<ControlProxy>(
             QStringLiteral("[Waveform]"),
@@ -373,7 +386,8 @@ void WOverview::slotTrackLoaded(TrackPointer pTrack) {
     DEBUG_ASSERT(m_pCurrentTrack == pTrack);
     m_trackLoaded = true;
     if (m_pCurrentTrack) {
-        updateCues(m_pCurrentTrack->getCuePoints());
+        updateCues(m_pCurrentTrack->getCuePoints(
+                ReferenceHotcues::currentBank(m_group)));
     }
     update();
 }
@@ -449,7 +463,8 @@ void WOverview::onMarkChanged(double v) {
     Q_UNUSED(v);
     //qDebug() << "WOverview::onMarkChanged()" << v;
     if (m_pCurrentTrack) {
-        updateCues(m_pCurrentTrack->getCuePoints());
+        updateCues(m_pCurrentTrack->getCuePoints(
+                ReferenceHotcues::currentBank(m_group)));
         update();
     }
 }
@@ -666,14 +681,9 @@ void WOverview::mousePressEvent(QMouseEvent* e) {
             // number. If cues without assigned hotcue are drawn on
             // WOverview in the future, another way to associate
             // WaveformMarks with Cues will need to be implemented.
-            CuePointer pHoveredCue;
-            const QList<CuePointer> cueList = m_pCurrentTrack->getCuePoints();
-            for (const auto& pCue : cueList) {
-                if (pCue->getHotCue() == m_pHoveredMark->getHotCue()) {
-                    pHoveredCue = pCue;
-                    break;
-                }
-            }
+            const CuePointer pHoveredCue = m_pCurrentTrack->findHotcueByIndex(
+                    m_pHoveredMark->getHotCue(),
+                    ReferenceHotcues::currentBank(m_group));
             if (pHoveredCue != nullptr) {
                 if (e->modifiers().testFlag(Qt::ShiftModifier)) {
                     m_pCurrentTrack->removeCue(pHoveredCue);
