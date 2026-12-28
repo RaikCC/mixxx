@@ -13,9 +13,11 @@
 #include <vector>
 
 #include "control/pollingcontrolproxy.h"
+#include "library/recommendations/phrasematchmarks.h"
 #include "library/recommendations/phrasethumbs.h"
 #include "library/recommendations/recommendationworker.h"
 #include "preferences/usersettings.h"
+#include "track/phrase.h"
 #include "track/track_decl.h"
 #include "track/trackid.h"
 #include "util/db/dbconnectionpool.h"
@@ -70,12 +72,33 @@ class RecommendationService : public QObject {
     /// Whether recommendations() belongs to source().
     bool isUpToDate() const;
 
-    Thumb thumb(const SourceGroup& group, const Candidate& candidate) const;
-    void setThumb(const SourceGroup& group, const Candidate& candidate, Thumb thumb);
+    /// The phrase to recommend something for, instead of all that suit: chosen
+    /// by the user on the phrase timeline. Its deck is the source as long as
+    /// it is chosen, whichever deck leads. Choosing it again, or the track
+    /// leaving the deck, ends that.
+    void toggleChosenPhrase(const QString& group, const PhrasePointer& pPhrase);
+    /// Where the chosen phrase starts, if there is one.
+    std::optional<double> chosenStart() const;
+
+    /// The pairs of single phrases take longer, so they are only asked for
+    /// while a tab shows them.
+    void setPairsWanted(bool wanted);
+    const PhrasePairs& pairs() const {
+        return m_pairs;
+    }
+    bool arePairsUpToDate() const;
+    /// Where the source deck is, in frames.
+    double sourceFrame() const {
+        return m_sourceFrame;
+    }
+
+    Thumb thumb(const Candidate& candidate) const;
+    /// `context`: see PhraseThumbs::set().
+    void setThumb(const Candidate& candidate, Thumb thumb, const QJsonObject& context);
 
     /// Loads the track and puts the deck at the start of the recommended
-    /// intro. `group` empty: the first stopped deck, like a double click in
-    /// the library.
+    /// intro. `group` empty: the first stopped deck, but not the source deck
+    /// if there is another one.
 #ifdef __STEM__
     void load(const Candidate& candidate,
             const QString& group,
@@ -84,6 +107,10 @@ class RecommendationService : public QObject {
 #else
     void load(const Candidate& candidate, const QString& group, bool play);
 #endif
+    /// The candidate that is selected in the list, or null. The phrase of the
+    /// source track it belongs to is marked on the phrase timeline.
+    void setSelected(const Candidate* pCandidate);
+
     /// Listening to single blocks in the headphones.
     PhrasePreview* preview() const {
         return m_pPreview;
@@ -97,6 +124,9 @@ class RecommendationService : public QObject {
     void sourceChanged();
     void currentBpmChanged();
     void recommendationsChanged();
+    void pairsChanged();
+    /// The source deck has left a phrase behind, or gone back.
+    void sourcePhraseChanged();
     void thumbsChanged();
 
     // to the worker
@@ -115,16 +145,27 @@ class RecommendationService : public QObject {
         PollingControlProxy play;
         PollingControlProxy syncLeader;
         PollingControlProxy bpm;
+        PollingControlProxy playPosition;
+        PollingControlProxy trackSamples;
     };
     struct PendingSeek {
         TrackId trackId;
         double startFrame{0.0};
         bool play{false};
+        /// What the track was chosen for.
+        PhraseMatchMarks::Mark sourceMark;
     };
 
+    void addDeckControls();
+    QString stoppedOtherDeck();
+    void clearChosenPhrase();
+    /// Whether the chosen phrase is still on its deck.
+    bool isChosenPhraseLoaded() const;
     int pickSourceDeck();
+    PhraseMatchMarks::Mark sourceMark(const Candidate& candidate) const;
     void setSource(int deck, const TrackPointer& pTrack);
     void request();
+    void updateSourceFrame();
     void watchPhrases();
     void onLoadRequested(const TrackPointer& pTrack, const QString& group);
     void setPendingSeek(const QString& group, const PendingSeek& pending);
@@ -146,8 +187,19 @@ class RecommendationService : public QObject {
     std::vector<std::unique_ptr<DeckControls>> m_decks;
     bool m_isActive{false};
     int m_nextDeck{0};
+    struct ChosenPhrase {
+        int deck{0}; // 1-based
+        QString group;
+        TrackId trackId;
+        PhrasePointer pPhrase;
+    };
+    std::optional<ChosenPhrase> m_chosen;
     Source m_source;
     Recommendations m_recommendations;
+    bool m_arePairsWanted{false};
+    PhrasePairs m_pairs;
+    double m_sourceFrame{0.0};
+    int m_pastPhrases{0};
     QList<QMetaObject::Connection> m_phraseConnections;
 
     const QString m_thumbsPath;

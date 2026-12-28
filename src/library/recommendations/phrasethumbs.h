@@ -1,6 +1,7 @@
 #pragma once
 
 #include <QByteArray>
+#include <QJsonObject>
 #include <QList>
 #include <QString>
 
@@ -30,7 +31,12 @@ struct ThumbEnd {
 class PhraseThumbs {
   public:
     Thumb get(const ThumbEnd& source, const ThumbEnd& intro) const;
-    void set(const ThumbEnd& source, const ThumbEnd& intro, Thumb thumb);
+    /// `context`: how the transition was recommended. Only stored, for later
+    /// evaluation; a new thumb replaces that of the old one.
+    void set(const ThumbEnd& source,
+            const ThumbEnd& intro,
+            Thumb thumb,
+            const QJsonObject& context = {});
 
     qsizetype size() const {
         return m_entries.size();
@@ -51,6 +57,7 @@ class PhraseThumbs {
         ThumbEnd intro;
         Thumb thumb{Thumb::None};
         QString date;
+        QJsonObject context;
     };
 
     int find(const ThumbEnd& source, const ThumbEnd& intro) const;

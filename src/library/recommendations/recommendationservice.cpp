@@ -1,6 +1,7 @@
 #include "library/recommendations/recommendationservice.h"
 
 #include <QDir>
+#include <algorithm>
 #include <cmath>
 
 #include "control/controlobject.h"
@@ -61,7 +62,9 @@ RecommendationService::DeckControls::DeckControls(const QString& deckGroup)
         : group(deckGroup),
           play(deckGroup, QStringLiteral("play")),
           syncLeader(deckGroup, QStringLiteral("sync_leader")),
-          bpm(deckGroup, QStringLiteral("bpm")) {
+          bpm(deckGroup, QStringLiteral("bpm")),
+          playPosition(deckGroup, QStringLiteral("playposition")),
+          trackSamples(deckGroup, QStringLiteral("track_samples")) {
 }
 
 RecommendationService::RecommendationService(Library* pLibrary,
@@ -78,6 +81,7 @@ RecommendationService::RecommendationService(Library* pLibrary,
 
     qRegisterMetaType<RecommendationRequest>();
     qRegisterMetaType<Recommendations>();
+    qRegisterMetaType<PhrasePairs>();
 
     auto* pWorker = new RecommendationWorker(
             std::move(pDbConnectionPool), m_cancel, m_latestSerial);
@@ -117,6 +121,14 @@ RecommendationService::RecommendationService(Library* pLibrary,
                 m_recommendations = recommendations;
                 emit recommendationsChanged();
             });
+    connect(pWorker,
+            &RecommendationWorker::pairsFinished,
+            this,
+            [this](const PhrasePairs& pairs) {
+                m_pairs = pairs;
+                updateSourceFrame();
+                emit pairsChanged();
+            });
     m_thread.setObjectName(QStringLiteral("Recommendations"));
     // On Linux this is SCHED_IDLE: the thread only gets what nobody else
     // wants. The audio comes first.
@@ -153,6 +165,9 @@ RecommendationService::RecommendationService(Library* pLibrary,
 }
 
 RecommendationService::~RecommendationService() {
+    PhraseMatchMarks::setSelected(std::nullopt);
+    PhraseMatchMarks::setChosen(QString(), nullptr);
+    PhraseMatchMarks::retain({});
     m_cancel.store(true);
     m_thread.quit();
     m_thread.wait();
@@ -180,16 +195,122 @@ void RecommendationService::setActive(bool active) {
 }
 
 bool RecommendationService::isUpToDate() const {
-    return m_source.deck > 0 && m_recommendations.trackId == toInt(m_source.trackId);
+    return m_source.deck > 0 && m_recommendations.trackId == toInt(m_source.trackId) &&
+            m_recommendations.chosenStart == chosenStart();
 }
 
-int RecommendationService::pickSourceDeck() {
-    auto& playerInfo = PlayerInfo::instance();
-    const int numDecks = playerInfo.numDecks();
+std::optional<double> RecommendationService::chosenStart() const {
+    return m_chosen ? std::optional<double>(m_chosen->pPhrase->getStartPosition().value())
+                    : std::nullopt;
+}
+
+void RecommendationService::toggleChosenPhrase(
+        const QString& group, const PhrasePointer& pPhrase) {
+    if (m_chosen && m_chosen->group == group && m_chosen->pPhrase == pPhrase) {
+        clearChosenPhrase();
+        request();
+        return;
+    }
+    addDeckControls();
+    const TrackPointer pTrack = PlayerInfo::instance().getTrackInfo(group);
+    const auto deck = std::find_if(m_decks.cbegin(),
+            m_decks.cend(),
+            [&group](const auto& pDeck) { return pDeck->group == group; });
+    if (!pPhrase || !pTrack || deck == m_decks.cend()) {
+        return;
+    }
+    const int number = static_cast<int>(deck - m_decks.cbegin()) + 1;
+    m_chosen = ChosenPhrase{number, group, pTrack->getId(), pPhrase};
+    PhraseMatchMarks::setChosen(group, pPhrase.get());
+    m_nextDeck = 0;
+    setSource(number, pTrack);
+}
+
+void RecommendationService::clearChosenPhrase() {
+    m_chosen.reset();
+    PhraseMatchMarks::setChosen(QString(), nullptr);
+    emit sourceChanged();
+}
+
+bool RecommendationService::isChosenPhraseLoaded() const {
+    const TrackPointer pTrack = PlayerInfo::instance().getTrackInfo(m_chosen->group);
+    return pTrack && pTrack->getId() == m_chosen->trackId &&
+            pTrack->getPhrases().contains(m_chosen->pPhrase);
+}
+
+void RecommendationService::setPairsWanted(bool wanted) {
+    if (wanted == m_arePairsWanted) {
+        return;
+    }
+    m_arePairsWanted = wanted;
+    // Those from before may be of an older state of the phrases.
+    if (wanted && m_isActive) {
+        request();
+    }
+}
+
+bool RecommendationService::arePairsUpToDate() const {
+    if (m_source.deck == 0 || m_pairs.trackId != toInt(m_source.trackId)) {
+        return false;
+    }
+    // The chosen phrase may have been edited just now.
+    const std::optional<double> start = chosenStart();
+    return !start ||
+            std::any_of(m_pairs.sourcePhrases.cbegin(),
+                    m_pairs.sourcePhrases.cend(),
+                    [&start](const AnalyzedPhrase& phrase) {
+                        return phrase.block.startFrame() == *start;
+                    });
+}
+
+void RecommendationService::updateSourceFrame() {
+    if (m_source.deck == 0) {
+        return;
+    }
+    const auto& pDeck = m_decks[m_source.deck - 1];
+    m_sourceFrame = pDeck->playPosition.get() * pDeck->trackSamples.get() / 2.0;
+    const int past = static_cast<int>(std::count_if(m_pairs.sourcePhrases.cbegin(),
+            m_pairs.sourcePhrases.cend(),
+            [this](const AnalyzedPhrase& phrase) {
+                return phrase.block.endFrame() <= m_sourceFrame;
+            }));
+    if (past != m_pastPhrases) {
+        m_pastPhrases = past;
+        emit sourcePhraseChanged();
+    }
+}
+
+void RecommendationService::addDeckControls() {
+    const int numDecks = PlayerInfo::instance().numDecks();
     while (static_cast<int>(m_decks.size()) < numDecks) {
         m_decks.push_back(std::make_unique<DeckControls>(
                 PlayerManager::groupForDeck(static_cast<int>(m_decks.size()))));
     }
+}
+
+QString RecommendationService::stoppedOtherDeck() {
+    addDeckControls();
+    // Not to a deck that cannot be seen.
+    const ConfigKey fourDecksKey(QStringLiteral("[Skin]"), QStringLiteral("show_4decks"));
+    const size_t visible = ControlObject::exists(fourDecksKey) &&
+                    ControlObject::get(fourDecksKey) == 0.0
+            ? 2
+            : m_decks.size();
+    for (size_t i = 0; i < std::min(visible, m_decks.size()); ++i) {
+        if (static_cast<int>(i) + 1 != m_source.deck && !m_decks[i]->play.toBool()) {
+            return m_decks[i]->group;
+        }
+    }
+    return QString();
+}
+
+int RecommendationService::pickSourceDeck() {
+    addDeckControls();
+    if (m_chosen) {
+        return m_chosen->deck;
+    }
+    auto& playerInfo = PlayerInfo::instance();
+    const int numDecks = playerInfo.numDecks();
     // The sync leader sets the tempo of the mix.
     for (int i = 0; i < numDecks; ++i) {
         if (m_decks[i]->syncLeader.toBool() && m_decks[i]->play.toBool()) {
@@ -237,6 +358,9 @@ void RecommendationService::slotTick() {
         // Ejected; the last source stays, with the tempo it had.
         return;
     }
+    if (m_arePairsWanted) {
+        updateSourceFrame();
+    }
     const double bpm = m_decks[deck - 1]->bpm.get();
     const double fileBpm = pTrack->getBpm();
     if (std::abs(bpm - m_source.currentBpm) > kBpmTolerance ||
@@ -261,10 +385,16 @@ void RecommendationService::setSource(int deck, const TrackPointer& pTrack) {
 }
 
 void RecommendationService::request() {
+    if (m_chosen && !isChosenPhraseLoaded()) {
+        // Deleted.
+        clearChosenPhrase();
+    }
     RecommendationRequest request;
     request.serial = m_latestSerial.fetch_add(1) + 1;
     request.atlasPath = PhraseSettings::atlasPath(m_pConfig);
     request.trackId = m_isActive ? toInt(m_source.trackId) : -1;
+    request.withPairs = m_arePairsWanted;
+    request.chosenStart = chosenStart();
     const QMap<QString, TrackPointer> loaded = PlayerInfo::instance().getLoadedTracks();
     for (const TrackPointer& pTrack : loaded) {
         if (pTrack && pTrack->getId().isValid()) {
@@ -272,6 +402,18 @@ void RecommendationService::request() {
         }
     }
     emit processRequested(request);
+}
+
+PhraseMatchMarks::Mark RecommendationService::sourceMark(const Candidate& candidate) const {
+    return PhraseMatchMarks::Mark{m_source.trackId,
+            candidate.source.startFrame(),
+            candidate.source.endFrame()};
+}
+
+void RecommendationService::setSelected(const Candidate* pCandidate) {
+    PhraseMatchMarks::setSelected(pCandidate
+                    ? std::optional<PhraseMatchMarks::Mark>(sourceMark(*pCandidate))
+                    : std::nullopt);
 }
 
 void RecommendationService::watchPhrases() {
@@ -287,6 +429,19 @@ void RecommendationService::watchPhrases() {
                     this,
                     [this]() { m_phrasesTimer.start(); }));
         }
+    }
+    QSet<TrackId> onDecks;
+    for (int i = 0; i < PlayerInfo::instance().numDecks(); ++i) {
+        const TrackPointer pTrack = loaded.value(PlayerManager::groupForDeck(i));
+        if (pTrack) {
+            onDecks.insert(pTrack->getId());
+        }
+    }
+    PhraseMatchMarks::retain(onDecks);
+    if (m_chosen && !isChosenPhraseLoaded()) {
+        // Ejected or replaced.
+        clearChosenPhrase();
+        request();
     }
 }
 
@@ -342,6 +497,9 @@ void RecommendationService::onTrackLoaded(const QString& group, const TrackPoint
     // samples, two per frame. One frame inside, clear of the border.
     ControlObject::set(ConfigKey(group, QStringLiteral("phrase_goto")),
             (pending.startFrame + 1.0) * 2.0);
+    if (PlayerManager::isDeckGroup(group)) {
+        PhraseMatchMarks::setLoaded(pending.sourceMark);
+    }
     if (pending.play) {
         ControlObject::set(ConfigKey(group, QStringLiteral("play")), 1.0);
     }
@@ -351,7 +509,8 @@ void RecommendationService::setDragged(const Candidate* pCandidate) {
     if (pCandidate) {
         m_dragged = PendingSeek{TrackId(QVariant(pCandidate->track.trackId)),
                 pCandidate->intro.startFrame(),
-                false};
+                false,
+                sourceMark(*pCandidate)};
     } else {
         m_dragged.reset();
     }
@@ -359,12 +518,12 @@ void RecommendationService::setDragged(const Candidate* pCandidate) {
 
 #ifdef __STEM__
 void RecommendationService::load(const Candidate& candidate,
-        const QString& group,
+        const QString& wantedGroup,
         mixxx::StemChannelSelection stemMask,
         bool play) {
 #else
 void RecommendationService::load(
-        const Candidate& candidate, const QString& group, bool play) {
+        const Candidate& candidate, const QString& wantedGroup, bool play) {
 #endif
     const TrackId trackId(QVariant(candidate.track.trackId));
     const TrackPointer pTrack =
@@ -373,10 +532,12 @@ void RecommendationService::load(
         kLogger.warning() << "Cannot load track" << trackId;
         return;
     }
+    const QString group = wantedGroup.isEmpty() ? stoppedOtherDeck() : wantedGroup;
     // The seek is registered after the load is requested: requesting it
     // clears what was pending. The track arrives later, through the event
     // loop, so this is in time.
-    const PendingSeek pending{trackId, candidate.intro.startFrame(), play};
+    const PendingSeek pending{
+            trackId, candidate.intro.startFrame(), play, sourceMark(candidate)};
     if (group.isEmpty()) {
         m_pLibrary->slotLoadTrack(pTrack);
         setPendingSeek(QString(), pending);
@@ -396,23 +557,23 @@ void RecommendationService::load(
     }
 }
 
-Thumb RecommendationService::thumb(
-        const SourceGroup& group, const Candidate& candidate) const {
-    return m_thumbs.get(toThumbEnd(m_recommendations.trackId, group.block, QString(), QString()),
+Thumb RecommendationService::thumb(const Candidate& candidate) const {
+    return m_thumbs.get(toThumbEnd(toInt(m_source.trackId), candidate.source, QString(), QString()),
             toThumbEnd(candidate.track.trackId, candidate.intro, QString(), QString()));
 }
 
 void RecommendationService::setThumb(
-        const SourceGroup& group, const Candidate& candidate, Thumb thumb) {
-    m_thumbs.set(toThumbEnd(m_recommendations.trackId,
-                         group.block,
+        const Candidate& candidate, Thumb thumb, const QJsonObject& context) {
+    m_thumbs.set(toThumbEnd(toInt(m_source.trackId),
+                         candidate.source,
                          m_source.artist,
                          m_source.title),
             toThumbEnd(candidate.track.trackId,
                     candidate.intro,
                     candidate.track.artist,
                     candidate.track.title),
-            thumb);
+            thumb,
+            context);
     m_thumbsEdited = true;
     emit saveThumbsRequested(m_thumbsPath, m_thumbs.toJson());
     emit thumbsChanged();

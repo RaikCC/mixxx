@@ -2827,6 +2827,7 @@ WSearchLineEdit::indicator:unchecked:selected {
   border-bottom: 0px;
 }
 #RecommendationTabs::tab:selected,
+#RecommendationHeader QCheckBox,
 #RecommendationHeader QLabel {
   color: #d2d2d2;
 }
@@ -2836,8 +2837,26 @@ WSearchLineEdit::indicator:unchecked:selected {
   border-radius: 2px;
 }
 #RecommendationHeader QComboBox,
-#RecommendationHeader QDoubleSpinBox,
+#RecommendationHeader QAbstractSpinBox,
 #RecommendationHeader QComboBox QAbstractItemView {
   color: #d2d2d2;
   background-color: #0f0f0f;
+}
+
+#RecommendationHeader QToolButton {
+  color: #ddd;
+  background-color: #1e1e1e;
+  border: 1px solid #3b3b3b;
+  border-radius: 2px;
+  min-width: 16px;
+  max-width: 16px;
+  min-height: 20px;
+  max-height: 20px;
+  padding: 0px;
+}
+#RecommendationHeader QToolButton:hover {
+  background-color: #333;
+}
+#RecommendationHeader QCheckBox:disabled {
+  color: #666;
 }

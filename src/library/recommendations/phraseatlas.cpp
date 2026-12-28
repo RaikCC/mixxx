@@ -138,6 +138,7 @@ bool PhraseAtlas::isOutdated(const QString& path) const {
 PhraseAtlas::Status PhraseAtlas::load(const QString& path, const std::atomic<bool>& cancel) {
     m_path = path;
     m_index.clear();
+    m_sounds.clear();
     for (ModelData& model : m_models) {
         model.mean.clear();
         model.vectors.clear();
@@ -225,8 +226,51 @@ PhraseAtlas::Status PhraseAtlas::readIndex(const std::atomic<bool>& cancel) {
                     id);
         }
     }
+    readSounds(connection.database());
     kLogger.info() << "Loaded" << m_index.size() << "phrases from" << m_path;
     return Status::Ok;
+}
+
+void PhraseAtlas::readSounds(const QSqlDatabase& database) {
+    QSqlQuery query(database);
+    query.setForwardOnly(true);
+    if (!query.exec(QStringLiteral(
+                "SELECT phrase_id, signal, lufs FROM pegel "
+                "WHERE signal IN ('drums', 'bass', 'vocals')"))) {
+        kLogger.warning() << "The atlas has no levels:" << query.lastError();
+        return;
+    }
+    while (query.next()) {
+        PhraseSound& sound = m_sounds[query.value(0).toInt()];
+        const QString signal = query.value(1).toString();
+        // NULL: nothing to hear.
+        const float level = query.value(2).isNull() ? -70.f : query.value(2).toFloat();
+        sound.hasStems = true;
+        if (signal == QLatin1String("drums")) {
+            sound.drums = level;
+        } else if (signal == QLatin1String("bass")) {
+            sound.bass = level;
+        } else {
+            sound.vocals = level;
+        }
+    }
+    // Tracks without stems only have the key of the master.
+    if (!query.exec(QStringLiteral(
+                "SELECT phrase_id, staerke, korr24 FROM tonart "
+                "WHERE signal IN ('ohne_drums', 'master') "
+                "ORDER BY signal='ohne_drums'"))) {
+        kLogger.warning() << "The atlas has no keys:" << query.lastError();
+        return;
+    }
+    while (query.next()) {
+        const QByteArray blob = query.value(2).toByteArray();
+        PhraseSound& sound = m_sounds[query.value(0).toInt()];
+        if (blob.size() == static_cast<qsizetype>(sizeof(KeyProfile))) {
+            sound.hasKey = true;
+            sound.keyStrength = query.value(1).toFloat();
+            std::memcpy(sound.keyProfile.data(), blob.constData(), sizeof(KeyProfile));
+        }
+    }
 }
 
 const std::vector<float>* PhraseAtlas::vector(Model model, int phraseId) const {
@@ -244,16 +288,11 @@ bool PhraseAtlas::fetchVectors(const QSet<int>& phraseIds, const std::atomic<boo
         return false;
     }
     for (int m = 0; m < kNumModels; ++m) {
-        const ModelFormat& format = kFormats[m];
         ModelData& model = m_models[m];
         model.vectors.removeIf([&phraseIds](const auto& it) {
             return !phraseIds.contains(it.key());
         });
-        QSqlQuery query(connection.database());
-        query.setForwardOnly(true);
-        query.prepare(QStringLiteral(
-                "SELECT vec FROM vektor WHERE phrase_id=:id "
-                "AND signal='master' AND modell=:model"));
+        QSqlQuery query = vectorQuery(connection.database());
         for (const int id : phraseIds) {
             if (model.vectors.contains(id)) {
                 continue;
@@ -261,33 +300,126 @@ bool PhraseAtlas::fetchVectors(const QSet<int>& phraseIds, const std::atomic<boo
             if (cancel.load(std::memory_order_relaxed)) {
                 return false;
             }
-            query.bindValue(QStringLiteral(":id"), id);
-            query.bindValue(QStringLiteral(":model"), QString(format.name));
             std::vector<float> values;
-            if (!query.exec() || !query.next() ||
-                    !decode(query.value(0).toByteArray(), format, &values)) {
-                kLogger.warning() << "Cannot read the vector of phrase" << id
-                                  << query.lastError();
+            if (!readVector(&query, m, id, &values)) {
                 return false;
             }
-            query.finish();
-            normalizeLayers(&values, format, 1.f);
-            for (size_t i = 0; i < values.size(); ++i) {
-                values[i] -= model.mean[i];
-            }
-            // With this length per layer the dot product over all layers is
-            // the average of the similarities of the layers.
-            normalizeLayers(&values, format, 1.f / std::sqrt(static_cast<float>(format.layers)));
             model.vectors.insert(id, std::move(values));
         }
     }
     return true;
 }
 
+// static
+QSqlQuery PhraseAtlas::vectorQuery(const QSqlDatabase& database) {
+    QSqlQuery query(database);
+    query.setForwardOnly(true);
+    query.prepare(QStringLiteral(
+            "SELECT vec FROM vektor WHERE phrase_id=:id "
+            "AND signal='master' AND modell=:model"));
+    return query;
+}
+
+bool PhraseAtlas::readVector(
+        QSqlQuery* pQuery, int model, int phraseId, std::vector<float>* pValues) const {
+    const ModelFormat& format = kFormats[model];
+    pQuery->bindValue(QStringLiteral(":id"), phraseId);
+    pQuery->bindValue(QStringLiteral(":model"), QString(format.name));
+    if (!pQuery->exec() || !pQuery->next() ||
+            !decode(pQuery->value(0).toByteArray(), format, pValues)) {
+        kLogger.warning() << "Cannot read the vector of phrase" << phraseId
+                          << pQuery->lastError();
+        return false;
+    }
+    pQuery->finish();
+    normalizeLayers(pValues, format, 1.f);
+    const std::vector<float>& mean = m_models[model].mean;
+    for (size_t i = 0; i < pValues->size(); ++i) {
+        (*pValues)[i] -= mean[i];
+    }
+    // With this length per layer the dot product over all layers is the
+    // average of the similarities of the layers.
+    normalizeLayers(pValues, format, 1.f / std::sqrt(static_cast<float>(format.layers)));
+    return true;
+}
+
+std::vector<PairSimilarity> PhraseAtlas::compare(const QList<int>& sources,
+        const QList<int>& targets,
+        const std::atomic<bool>& cancel) const {
+    if (m_status != Status::Ok) {
+        return {};
+    }
+    const AtlasConnection connection(m_path);
+    if (!connection.database().isOpen()) {
+        return {};
+    }
+    std::vector<PairSimilarity> result(
+            static_cast<size_t>(sources.size()) * targets.size());
+    for (int m = 0; m < kNumModels; ++m) {
+        const auto pMember =
+                m == static_cast<int>(Model::Mert) ? &PairSimilarity::mert : &PairSimilarity::clap;
+        QSqlQuery query = vectorQuery(connection.database());
+        std::vector<std::vector<float>> sourceVectors(sources.size());
+        for (qsizetype s = 0; s < sources.size(); ++s) {
+            if (!readVector(&query, m, sources[s], &sourceVectors[s])) {
+                return {};
+            }
+        }
+        std::vector<float> values;
+        for (qsizetype t = 0; t < targets.size(); ++t) {
+            if (cancel.load(std::memory_order_relaxed) ||
+                    !readVector(&query, m, targets[t], &values)) {
+                return {};
+            }
+            for (qsizetype s = 0; s < sources.size(); ++s) {
+                result[static_cast<size_t>(s) * targets.size() + t].*pMember =
+                        dot(sourceVectors[s], values);
+            }
+        }
+    }
+    return result;
+}
+
+namespace {
+
+/// The share of the sorted values that is below `value`.
+float rankIn(const std::vector<float>& reference, float value) {
+    if (reference.empty()) {
+        return 0.f;
+    }
+    const auto [lower, upper] =
+            std::equal_range(reference.cbegin(), reference.cend(), value);
+    const double below = static_cast<double>(lower - reference.cbegin());
+    const double equal = static_cast<double>(upper - lower);
+    return static_cast<float>(
+            (below + equal / 2.0) / static_cast<double>(reference.size()));
+}
+
+} // anonymous namespace
+
 void SimilarityTable::clear() {
     m_sourceRows.clear();
     m_introColumns.clear();
     m_ranks.clear();
+    m_mertReference.clear();
+    m_clapReference.clear();
+    m_extraSource = -1;
+    m_extraRanks.clear();
+}
+
+void SimilarityTable::setExtraSource(
+        int phraseId, const std::vector<PairSimilarity>& similarities) {
+    VERIFY_OR_DEBUG_ASSERT(static_cast<qsizetype>(similarities.size()) ==
+            m_introColumns.size()) {
+        return;
+    }
+    m_extraSource = phraseId;
+    m_extraRanks.clear();
+    m_extraRanks.reserve(similarities.size());
+    for (const PairSimilarity& similarity : similarities) {
+        m_extraRanks.push_back(PairSimilarity{rankIn(m_mertReference, similarity.mert),
+                rankIn(m_clapReference, similarity.clap)});
+    }
 }
 
 bool SimilarityTable::build(const PhraseAtlas& atlas,
@@ -320,8 +452,9 @@ bool SimilarityTable::build(const PhraseAtlas& atlas,
     // Ranks among the pairs of different tracks: those are the ones that can
     // be recommended.
     m_ranks.resize(similarities.size());
-    const auto rankModel = [&](float PairSimilarity::* pMember) {
-        std::vector<float> reference;
+    const auto rankModel = [&](float PairSimilarity::* pMember,
+                                   std::vector<float>* pReference) {
+        std::vector<float>& reference = *pReference;
         reference.reserve(similarities.size());
         for (qsizetype row = 0; row < sources.size(); ++row) {
             for (size_t column = 0; column < columns; ++column) {
@@ -332,18 +465,11 @@ bool SimilarityTable::build(const PhraseAtlas& atlas,
         }
         std::sort(reference.begin(), reference.end());
         for (size_t i = 0; i < similarities.size(); ++i) {
-            const auto [lower, upper] = std::equal_range(
-                    reference.cbegin(), reference.cend(), similarities[i].*pMember);
-            const double below = static_cast<double>(lower - reference.cbegin());
-            const double equal = static_cast<double>(upper - lower);
-            m_ranks[i].*pMember = reference.empty()
-                    ? 0.f
-                    : static_cast<float>(
-                              (below + equal / 2.0) / static_cast<double>(reference.size()));
+            m_ranks[i].*pMember = rankIn(reference, similarities[i].*pMember);
         }
     };
-    rankModel(&PairSimilarity::mert);
-    rankModel(&PairSimilarity::clap);
+    rankModel(&PairSimilarity::mert, &m_mertReference);
+    rankModel(&PairSimilarity::clap, &m_clapReference);
 
     for (qsizetype row = 0; row < sources.size(); ++row) {
         m_sourceRows.insert(sources[row].phraseId, static_cast<int>(row));
@@ -358,8 +484,13 @@ std::optional<PairSimilarity> SimilarityTable::rank(
         int sourcePhraseId, int introPhraseId) const {
     const int row = m_sourceRows.value(sourcePhraseId, -1);
     const int column = m_introColumns.value(introPhraseId, -1);
-    if (row < 0 || column < 0) {
+    if (column < 0) {
         return std::nullopt;
+    }
+    if (row < 0) {
+        return sourcePhraseId >= 0 && sourcePhraseId == m_extraSource
+                ? std::optional<PairSimilarity>(m_extraRanks[column])
+                : std::nullopt;
     }
     return m_ranks[static_cast<size_t>(row) * m_introColumns.size() + column];
 }

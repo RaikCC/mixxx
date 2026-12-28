@@ -3348,6 +3348,7 @@ WSearchLineEdit::indicator:unchecked:selected {
   background-color: #1e1e20;
   border: 1px solid #000;
 }
+#RecommendationHeader QCheckBox,
 #RecommendationHeader QLabel {
   color: #ddd;
 }
@@ -3357,7 +3358,7 @@ WSearchLineEdit::indicator:unchecked:selected {
   border-radius: 2px;
 }
 #RecommendationHeader QComboBox,
-#RecommendationHeader QDoubleSpinBox,
+#RecommendationHeader QAbstractSpinBox,
 #RecommendationHeader QComboBox QAbstractItemView {
   color: #ccc;
   background-color: #0f0f0f;
@@ -3365,13 +3366,31 @@ WSearchLineEdit::indicator:unchecked:selected {
   selection-background-color: #2c454f;
 }
 #RecommendationHeader QComboBox,
-#RecommendationHeader QDoubleSpinBox {
+#RecommendationHeader QAbstractSpinBox {
   border: 1px solid #333;
   border-radius: 2px;
   padding: 1px 3px 1px 3px;
   min-height: 18px;
   max-height: 18px;
 }
-#RecommendationHeader QDoubleSpinBox:focus {
+#RecommendationHeader QAbstractSpinBox:focus {
   border: 1px solid #257b82;
+}
+
+#RecommendationHeader QToolButton {
+  color: #ddd;
+  background-color: #1e1e1e;
+  border: 1px solid #333;
+  border-radius: 2px;
+  min-width: 16px;
+  max-width: 16px;
+  min-height: 20px;
+  max-height: 20px;
+  padding: 0px;
+}
+#RecommendationHeader QToolButton:hover {
+  background-color: #333;
+}
+#RecommendationHeader QCheckBox:disabled {
+  color: #666;
 }

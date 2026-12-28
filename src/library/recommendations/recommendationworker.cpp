@@ -23,6 +23,10 @@ const Logger kLogger("RecommendationWorker");
 /// atlas.py writes track by track, for minutes.
 constexpr qint64 kAtlasSettleSeconds = 15;
 
+/// The number of phrases of each kind the ranks are based on, i.e. up to
+/// 40,000 pairs.
+constexpr int kScalePhrases = 200;
+
 } // anonymous namespace
 
 RecommendationWorker::RecommendationWorker(DbConnectionPoolPtr pDbConnectionPool,
@@ -71,7 +75,7 @@ bool RecommendationWorker::readLibrary(QHash<int, LibraryTrack>* pTracks) {
                 "library.coverart_source, library.coverart_type, "
                 "library.coverart_location, library.coverart_color, "
                 "library.coverart_digest, library.coverart_hash, "
-                "track_locations.location "
+                "track_locations.location, library.duration "
                 "FROM library JOIN track_locations ON library.location=track_locations.id "
                 "WHERE library.mixxx_deleted=0 AND track_locations.fs_deleted=0 "
                 "AND library.id IN (SELECT track_id FROM track_phrases)"))) {
@@ -89,6 +93,7 @@ bool RecommendationWorker::readLibrary(QHash<int, LibraryTrack>* pTracks) {
         info.bpm = query.value(5).toDouble();
         info.sampleRate = query.value(6).toDouble();
         info.location = query.value(13).toString();
+        info.endFrame = query.value(14).toDouble() * info.sampleRate;
         info.cover.setImageDigest(query.value(11).toByteArray(),
                 static_cast<quint16>(query.value(12).toUInt()));
         info.cover.color = RgbColor::fromQVariant(query.value(10));
@@ -146,7 +151,7 @@ bool RecommendationWorker::updateTable(const QHash<int, LibraryTrack>& tracks) {
                 buildSourceBlocks(track.phrases, framesPerBeat).blocks);
         collect(&intros,
                 track.info.trackId,
-                buildPhraseBlocks(track.phrases, PhraseType::Intro, framesPerBeat));
+                buildTargetBlocks(track.phrases, framesPerBeat));
     }
     const auto sortedIds = [](QList<SimilarityTable::Entry>* pEntries) {
         std::sort(pEntries->begin(), pEntries->end(), [](const auto& a, const auto& b) {
@@ -192,6 +197,8 @@ void RecommendationWorker::process(const RecommendationRequest& request) {
         m_table.clear();
         m_tableSources.clear();
         m_tableIntros.clear();
+        m_scaleQuiet.clear();
+        m_scaleGrooves.clear();
         m_atlas.load(request.atlasPath, m_cancel);
         if (m_cancel.load()) {
             return;
@@ -203,6 +210,7 @@ void RecommendationWorker::process(const RecommendationRequest& request) {
     result.atlasStatus = m_atlas.status();
     result.atlasPath = request.atlasPath;
     result.trackId = request.trackId;
+    result.chosenStart = request.chosenStart;
 
     QHash<int, LibraryTrack> tracks;
     if (result.atlasStatus == PhraseAtlas::Status::Ok && !readLibrary(&tracks)) {
@@ -229,12 +237,39 @@ void RecommendationWorker::process(const RecommendationRequest& request) {
     const auto sourceTrack = tracks.constFind(request.trackId);
     if (sourceTrack != tracks.constEnd()) {
         result.sampleRate = sourceTrack->info.sampleRate;
-        const SourceBlocks sources = buildSourceBlocks(
-                sourceTrack->phrases, sourceTrack->framesPerBeat());
+        SourceBlocks sources;
+        if (request.chosenStart) {
+            const std::optional<PhraseBlock> chosen =
+                    buildSingleBlock(sourceTrack->phrases, *request.chosenStart);
+            if (chosen) {
+                sources.blocks.append(*chosen);
+                const int id = m_atlas.index().value(PhraseKey::fromFrames(request.trackId,
+                                                             chosen->startFrame(),
+                                                             chosen->endFrame()),
+                        -1);
+                if (id >= 0 && !m_tableSources.contains(id) && !m_tableIntros.isEmpty()) {
+                    const std::vector<PairSimilarity> similarities =
+                            m_atlas.compare({id}, m_tableIntros, m_cancel);
+                    if (m_cancel.load()) {
+                        return;
+                    }
+                    if (similarities.empty()) {
+                        result.atlasStatus = PhraseAtlas::Status::Unreadable;
+                        emit finished(result);
+                        return;
+                    }
+                    m_table.setExtraSource(id, similarities);
+                }
+            }
+        } else {
+            sources = buildSourceBlocks(
+                    sourceTrack->phrases, sourceTrack->framesPerBeat());
+        }
         for (const PhraseBlock& block : sources.blocks) {
             SourceGroup group;
             group.block = block;
             group.isGrooveFallback = sources.isGrooveFallback;
+            group.isChosen = request.chosenStart.has_value();
             group.hasVectors = std::any_of(block.phrases.cbegin(),
                     block.phrases.cend(),
                     [&](const PhraseSpan& phrase) {
@@ -245,8 +280,8 @@ void RecommendationWorker::process(const RecommendationRequest& request) {
                 if (track.info.trackId == request.trackId) {
                     continue;
                 }
-                const QList<PhraseBlock> intros = buildPhraseBlocks(
-                        track.phrases, PhraseType::Intro, track.framesPerBeat());
+                const QList<PhraseBlock> intros = buildTargetBlocks(
+                        track.phrases, track.framesPerBeat());
                 TrackInfo info = track.info;
                 if (!intros.isEmpty()) {
                     info.blocks = buildAllBlocks(track.phrases, track.framesPerBeat());
@@ -259,7 +294,12 @@ void RecommendationWorker::process(const RecommendationRequest& request) {
                             track.info.trackId,
                             intro);
                     if (match) {
-                        group.candidates.append(Candidate{info, intro, *match});
+                        Candidate candidate;
+                        candidate.track = info;
+                        candidate.source = block;
+                        candidate.intro = intro;
+                        candidate.match = *match;
+                        group.candidates.append(candidate);
                     }
                 }
             }
@@ -277,6 +317,204 @@ void RecommendationWorker::process(const RecommendationRequest& request) {
         }
     }
     emit finished(result);
+
+    // Afterwards: this takes longer, and the first tab need not wait for it.
+    if (request.withPairs && sourceTrack != tracks.constEnd()) {
+        processPairs(request, tracks);
+    }
+}
+
+bool RecommendationWorker::updateScales(const QHash<int, QList<AnalyzedPhrase>>& phrases) {
+    QList<int> quiet;
+    QList<int> grooves;
+    QHash<int, int> trackIds;
+    QHash<int, PhraseTraits> traits;
+    for (auto it = phrases.cbegin(); it != phrases.cend(); ++it) {
+        for (const AnalyzedPhrase& phrase : it.value()) {
+            if (phrase.atlasId < 0 || phrase.traits.isShort ||
+                    (phrase.traits.role != PhraseRole::Quiet &&
+                            phrase.traits.role != PhraseRole::Groove)) {
+                continue;
+            }
+            (phrase.traits.role == PhraseRole::Quiet ? quiet : grooves).append(phrase.atlasId);
+            trackIds.insert(phrase.atlasId, it.key());
+            traits.insert(phrase.atlasId, phrase.traits);
+        }
+    }
+    std::sort(quiet.begin(), quiet.end());
+    std::sort(grooves.begin(), grooves.end());
+    if (quiet == m_scaleQuiet && grooves == m_scaleGrooves) {
+        return true;
+    }
+    m_scaleQuiet.clear();
+    m_scaleGrooves.clear();
+
+    const QList<int> quietSample = spreadSample(quiet, kScalePhrases);
+    const QList<int> grooveSample = spreadSample(grooves, kScalePhrases);
+    // Only pairs of different tracks: those are the ones that can be
+    // recommended.
+    const auto buildScales = [&](const QList<int>& sample, Scales* pScales) {
+        const std::vector<PairSimilarity> similarities =
+                m_atlas.compare(sample, sample, m_cancel);
+        if (similarities.empty() && !sample.isEmpty()) {
+            return false;
+        }
+        std::vector<float> mert;
+        std::vector<float> clap;
+        for (qsizetype a = 0; a < sample.size(); ++a) {
+            for (qsizetype b = 0; b < a; ++b) {
+                if (trackIds.value(sample[a]) != trackIds.value(sample[b])) {
+                    const PairSimilarity& pair = similarities[a * sample.size() + b];
+                    mert.push_back(pair.mert);
+                    clap.push_back(pair.clap);
+                }
+            }
+        }
+        *pScales = Scales{RankScale(std::move(mert)), RankScale(std::move(clap))};
+        return true;
+    };
+    if (!buildScales(quietSample, &m_blendScales) ||
+            !buildScales(grooveSample, &m_grooveScales)) {
+        return false;
+    }
+    std::vector<float> keys;
+    for (const int a : quietSample) {
+        for (const int b : grooveSample) {
+            if (trackIds.value(a) == trackIds.value(b)) {
+                continue;
+            }
+            if (const std::optional<float> fit = keyFit(traits[a], traits[b])) {
+                keys.push_back(*fit);
+            }
+        }
+    }
+    m_keyScale = RankScale(std::move(keys));
+    m_scaleQuiet = quiet;
+    m_scaleGrooves = grooves;
+    return true;
+}
+
+void RecommendationWorker::processPairs(const RecommendationRequest& request,
+        const QHash<int, LibraryTrack>& tracks) {
+    PerformanceTimer timer;
+    timer.start();
+    PhrasePairs result;
+    result.trackId = request.trackId;
+    result.sampleRate = tracks.value(request.trackId).info.sampleRate;
+
+    QHash<int, QList<AnalyzedPhrase>> phrases;
+    for (const LibraryTrack& track : tracks) {
+        phrases.insert(track.info.trackId,
+                analyzePhrases(track.info.trackId,
+                        track.phrases,
+                        track.framesPerBeat(),
+                        m_atlas));
+    }
+    result.sourcePhrases = phrases.value(request.trackId);
+    if (!updateScales(phrases)) {
+        if (!m_cancel.load()) {
+            emit pairsFinished(result);
+        }
+        return;
+    }
+
+    // Everything that can be compared at all. What sounds alike is only of
+    // interest within one role, but the few more do not matter.
+    QList<int> sourceIds;
+    QHash<int, int> sourceRows;
+    for (const AnalyzedPhrase& phrase : std::as_const(result.sourcePhrases)) {
+        if (phrase.atlasId >= 0 && phrase.traits.role != PhraseRole::None) {
+            sourceRows.insert(phrase.atlasId, static_cast<int>(sourceIds.size()));
+            sourceIds.append(phrase.atlasId);
+        }
+    }
+    QList<int> targetIds;
+    QHash<int, int> targetColumns;
+    for (auto it = phrases.cbegin(); it != phrases.cend(); ++it) {
+        if (it.key() == request.trackId) {
+            continue;
+        }
+        for (const AnalyzedPhrase& phrase : it.value()) {
+            if (phrase.atlasId >= 0 && phrase.traits.role != PhraseRole::None) {
+                targetColumns.insert(phrase.atlasId, static_cast<int>(targetIds.size()));
+                targetIds.append(phrase.atlasId);
+            }
+        }
+    }
+    const std::vector<PairSimilarity> similarities =
+            sourceIds.isEmpty() || targetIds.isEmpty()
+            ? std::vector<PairSimilarity>()
+            : m_atlas.compare(sourceIds, targetIds, m_cancel);
+    if (similarities.empty()) {
+        if (!m_cancel.load()) {
+            emit pairsFinished(result);
+        }
+        return;
+    }
+
+    for (const LibraryTrack& track : tracks) {
+        if (track.info.trackId == request.trackId) {
+            continue;
+        }
+        TrackPairs entry;
+        entry.info = track.info;
+        entry.phrases = phrases.value(track.info.trackId);
+        for (const AnalyzedPhrase& phrase : std::as_const(entry.phrases)) {
+            entry.info.blocks.append(phrase.block.phrases.first());
+        }
+        for (int s = 0; s < result.sourcePhrases.size(); ++s) {
+            const AnalyzedPhrase& source = result.sourcePhrases[s];
+            const int row = sourceRows.value(source.atlasId, -1);
+            if (row < 0) {
+                continue;
+            }
+            for (int t = 0; t < entry.phrases.size(); ++t) {
+                const AnalyzedPhrase& target = entry.phrases[t];
+                const int column = targetColumns.value(target.atlasId, -1);
+                const std::optional<PairKind> kind =
+                        pairKind(source.traits.role, target.traits.role);
+                if (column < 0 || !kind) {
+                    continue;
+                }
+                PhrasePair pair;
+                pair.source = s;
+                pair.target = t;
+                pair.kind = *kind;
+                const std::optional<float> fit = keyFit(source.traits, target.traits);
+                if (fit) {
+                    pair.key = m_keyScale.rank(*fit);
+                }
+                if (isLayer(*kind)) {
+                    if (!fit) {
+                        // Nothing to go by.
+                        continue;
+                    }
+                    pair.score = *fit;
+                } else {
+                    const PairSimilarity& similarity = similarities
+                            [static_cast<size_t>(row) * targetIds.size() + column];
+                    const Scales& scales =
+                            *kind == PairKind::Blend ? m_blendScales : m_grooveScales;
+                    pair.score = similarity.mert;
+                    pair.mert = scales.mert.rank(similarity.mert);
+                    pair.clap = scales.clap.rank(similarity.clap);
+                }
+                entry.pairs.append(pair);
+            }
+        }
+        if (!entry.pairs.isEmpty()) {
+            result.tracks.append(entry);
+        }
+    }
+    // The hash has no order: keep the lists stable.
+    std::sort(result.tracks.begin(),
+            result.tracks.end(),
+            [](const TrackPairs& a, const TrackPairs& b) {
+                return a.info.trackId < b.info.trackId;
+            });
+    kLogger.info() << "Compared" << sourceIds.size() << "with" << targetIds.size()
+                   << "phrases in" << timer.elapsed().debugMillisWithUnit();
+    emit pairsFinished(result);
 }
 
 } // namespace recommendations

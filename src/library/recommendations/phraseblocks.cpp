@@ -47,6 +47,28 @@ QList<PhraseBlock> buildPhraseBlocks(
     return blocks;
 }
 
+std::optional<PhraseBlock> buildSingleBlock(
+        const QList<PhraseSpan>& phrases, double startFrame) {
+    const auto it = std::find_if(phrases.cbegin(),
+            phrases.cend(),
+            [startFrame](const PhraseSpan& phrase) {
+                return phrase.startFrame == startFrame;
+            });
+    if (it == phrases.cend()) {
+        return std::nullopt;
+    }
+    PhraseBlock block;
+    block.type = it->type;
+    block.firstNumber = 1 +
+            static_cast<int>(std::count_if(phrases.cbegin(),
+                    phrases.cend(),
+                    [&](const PhraseSpan& phrase) {
+                        return phrase.type == it->type && phrase.startFrame < startFrame;
+                    }));
+    block.phrases.append(*it);
+    return block;
+}
+
 QList<PhraseSpan> buildAllBlocks(QList<PhraseSpan> phrases, double framesPerBeat) {
     sortByStart(&phrases);
     QList<PhraseSpan> blocks;
@@ -95,6 +117,14 @@ SourceBlocks buildSourceBlocks(const QList<PhraseSpan>& phrases, double framesPe
         }
     }
     return result;
+}
+
+QList<PhraseBlock> buildTargetBlocks(const QList<PhraseSpan>& phrases, double framesPerBeat) {
+    QList<PhraseBlock> blocks = buildPhraseBlocks(phrases, PhraseType::Intro, framesPerBeat);
+    if (blocks.isEmpty()) {
+        blocks = buildPhraseBlocks(phrases, PhraseType::Groove, framesPerBeat).mid(0, 1);
+    }
+    return blocks;
 }
 
 // static

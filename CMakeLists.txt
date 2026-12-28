@@ -1358,6 +1358,8 @@ add_library(
   src/library/recommendations/phraseatlas.cpp
   src/library/recommendations/phraseatlasindex.cpp
   src/library/recommendations/phraseblocks.cpp
+  src/library/recommendations/phrasematchmarks.cpp
+  src/library/recommendations/phrasepairs.cpp
   src/library/recommendations/phrasepreview.cpp
   src/library/recommendations/phrasethumbs.cpp
   src/library/recommendations/recommendationmodel.cpp

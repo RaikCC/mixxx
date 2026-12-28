@@ -1,6 +1,7 @@
 #include "widget/wrecommendationpanel.h"
 
 #include <QApplication>
+#include <QCheckBox>
 #include <QComboBox>
 #include <QDoubleSpinBox>
 #include <QFontMetrics>
@@ -8,7 +9,9 @@
 #include <QHeaderView>
 #include <QLabel>
 #include <QPainter>
+#include <QSpinBox>
 #include <QTabBar>
+#include <QToolButton>
 #include <QVBoxLayout>
 
 #include "library/coverartcache.h"
@@ -34,12 +37,37 @@ const ConfigKey kFileTempoKey(
 const ConfigKey kColumnsKey(
         PhraseSettings::kGroup, QStringLiteral("RecommendationsColumnWidths"));
 
+const ConfigKey kTabKey(
+        PhraseSettings::kGroup, QStringLiteral("RecommendationsTab"));
+const ConfigKey kLiveKey(
+        PhraseSettings::kGroup, QStringLiteral("RecommendationsLive"));
+
+const ConfigKey kTargetRangeKey(
+        PhraseSettings::kGroup, QStringLiteral("RecommendationsTargetPercent"));
+
+const ConfigKey kOnlyLongKey(
+        PhraseSettings::kGroup, QStringLiteral("RecommendationsOnlyLong"));
+
+constexpr int kDefaultTargetRange = 30;
 constexpr double kDefaultTempoLimit = 6.0;
 
 constexpr int kDefaultWidths[RecommendationModel::NumColumns] = {
-        32, 150, 110, 46, 48, 56, 48, 48, 200, 48};
+        32, 24, 150, 110, 46, 48, 56, 124, 60, 36, 48, 48, 200, 48};
 
 constexpr int kCoverSize = 28;
+
+/// Any percentage can be typed in, but the steps go from one ten to the next.
+class PercentBox : public QSpinBox {
+  public:
+    using QSpinBox::QSpinBox;
+
+    void stepBy(int steps) override {
+        const int tens = steps > 0 ? value() / 10 : (value() + 9) / 10;
+        const int next = (tens + steps) * 10;
+        // Typed in below 10: there is no lower step.
+        setValue(steps > 0 ? next : std::max(next, std::min(value(), 10)));
+    }
+};
 
 } // anonymous namespace
 
@@ -112,13 +140,26 @@ WRecommendationPanel::WRecommendationPanel(QWidget* pParent,
     // Backgrounds and borders of the skin's style sheet.
     setAttribute(Qt::WA_StyledBackground);
 
-    auto* pTabs = new QTabBar(this);
-    pTabs->setObjectName(QStringLiteral("RecommendationTabs"));
-    pTabs->setDrawBase(false);
-    pTabs->setExpanding(false);
+    m_pTabs = new QTabBar(this);
+    m_pTabs->setObjectName(QStringLiteral("RecommendationTabs"));
+    m_pTabs->setDrawBase(false);
+    m_pTabs->setExpanding(false);
     // The dial goes from the track table straight to the list.
-    pTabs->setFocusPolicy(Qt::NoFocus);
-    pTabs->addTab(tr("Outro → Intro"));
+    m_pTabs->setFocusPolicy(Qt::NoFocus);
+    // In the order of RecommendationTab.
+    m_pTabs->addTab(tr("Outro → Intro"));
+    m_pTabs->addTab(tr("Blend"));
+    m_pTabs->setTabToolTip(1,
+            tr("Two phrases without kick and bass at the same time, sorted by "
+               "how alike their timbre is"));
+    m_pTabs->addTab(tr("Layer"));
+    m_pTabs->setTabToolTip(2,
+            tr("A phrase without kick and bass over a groove, drop, intro or "
+               "outro with drums, sorted by how well the keys go together"));
+    m_pTabs->addTab(tr("Groove"));
+    m_pTabs->setTabToolTip(3,
+            tr("Two grooves or drops at the same time, sorted by how alike "
+               "their timbre is"));
 
     auto* pHeader = new QFrame(this);
     pHeader->setObjectName(QStringLiteral("RecommendationHeader"));
@@ -161,12 +202,60 @@ WRecommendationPanel::WRecommendationPanel(QWidget* pParent,
             tr("What the deviation refers to: the tempo the deck runs at now, "
                "or the original tempo of its track"));
 
+    m_pLive = new QCheckBox(tr("Live"), pHeader);
+    m_pLive->setFocusPolicy(Qt::NoFocus);
+    m_pLive->setToolTip(
+            tr("Only the phrase that is playing and those to come. Otherwise "
+               "all phrases of the track count."));
+
+    m_pOnlyLong = new QCheckBox(QStringLiteral("≥ 16"), pHeader);
+    m_pOnlyLong->setFocusPolicy(Qt::NoFocus);
+    m_pOnlyLong->setToolTip(
+            tr("Only phrases of at least 16 beats, in both tracks. A phrase you "
+               "have chosen yourself always counts."));
+
+    m_pTargetRange = new PercentBox(pHeader);
+    m_pTargetRange->setRange(1, 100);
+    m_pTargetRange->setSuffix(QStringLiteral(" %"));
+    m_pTargetRange->setKeyboardTracking(false);
+    m_pTargetRange->setButtonSymbols(QAbstractSpinBox::NoButtons);
+    m_pTargetRange->setAlignment(Qt::AlignRight);
+    m_pTargetRange->setFocusPolicy(Qt::ClickFocus);
+    m_pTargetRange->setToolTip(
+            tr("How far into the new track to look for matches: only phrases "
+               "that start within this part of the track, counted from its "
+               "beginning. 100 % is the whole track."));
+    const auto addStepButton = [&](const QString& text, int steps) {
+        auto* pButton = new QToolButton(pHeader);
+        pButton->setText(text);
+        pButton->setFocusPolicy(Qt::NoFocus);
+        pButton->setAutoRepeat(true);
+        pButton->setToolTip(m_pTargetRange->toolTip());
+        connect(pButton, &QToolButton::clicked, this, [this, steps]() {
+            // What has been typed in, but not confirmed yet, counts.
+            m_pTargetRange->interpretText();
+            m_pTargetRange->stepBy(steps);
+        });
+        return pButton;
+    };
+    m_pTargetRangeDown = addStepButton(QStringLiteral("−"), -1);
+    m_pTargetRangeUp = addStepButton(QStringLiteral("+"), 1);
+
     auto* pHeaderLayout = new QHBoxLayout(pHeader);
     pHeaderLayout->setContentsMargins(6, 3, 6, 3);
     pHeaderLayout->setSpacing(6);
     pHeaderLayout->addWidget(m_pDeckLabel, 0, Qt::AlignVCenter);
     pHeaderLayout->addWidget(m_pCover);
     pHeaderLayout->addWidget(m_pTrackLabel, 1);
+    pHeaderLayout->addWidget(m_pLive);
+    pHeaderLayout->addWidget(m_pOnlyLong);
+    // They belong together.
+    auto* pRangeLayout = new QHBoxLayout();
+    pRangeLayout->setSpacing(1);
+    pRangeLayout->addWidget(m_pTargetRangeDown);
+    pRangeLayout->addWidget(m_pTargetRange);
+    pRangeLayout->addWidget(m_pTargetRangeUp);
+    pHeaderLayout->addLayout(pRangeLayout);
     pHeaderLayout->addWidget(m_pTempoMode);
     pHeaderLayout->addWidget(m_pTempoLimit);
     pHeaderLayout->addWidget(m_pTempoReference);
@@ -176,7 +265,7 @@ WRecommendationPanel::WRecommendationPanel(QWidget* pParent,
     auto* pLayout = new QVBoxLayout(this);
     pLayout->setContentsMargins(0, 0, 0, 0);
     pLayout->setSpacing(0);
-    pLayout->addWidget(pTabs);
+    pLayout->addWidget(m_pTabs);
     pLayout->addWidget(pHeader);
     pLayout->addWidget(m_pTable, 1);
 
@@ -203,7 +292,11 @@ WRecommendationPanel::WRecommendationPanel(QWidget* pParent,
     connect(m_pTable->horizontalHeader(),
             &QHeaderView::sectionResized,
             this,
-            [this](int column) {
+            [this](int column, int, int newSize) {
+                // 0: it is being hidden.
+                if (newSize > 0) {
+                    m_columnWidths[column] = newSize;
+                }
                 if (column != RecommendationModel::ColumnBlocks) {
                     m_pTable->fitBlocksColumn();
                 }
@@ -220,10 +313,9 @@ WRecommendationPanel::WRecommendationPanel(QWidget* pParent,
             [this](int row, Thumb thumb) {
                 const Candidate* pCandidate = m_pModel->candidate(row);
                 if (pCandidate) {
-                    // Copies: setting the thumb rebuilds the rows.
-                    const SourceGroup group = *m_pModel->sourceGroup(row);
+                    // A copy: setting the thumb rebuilds the rows.
                     const Candidate candidate = *pCandidate;
-                    m_pService->setThumb(group, candidate, thumb);
+                    m_pService->setThumb(candidate, thumb, m_pModel->thumbContext(row));
                 }
             });
     connect(m_pTable,
@@ -262,6 +354,45 @@ WRecommendationPanel::WRecommendationPanel(QWidget* pParent,
             &RecommendationService::recommendationsChanged,
             this,
             &WRecommendationPanel::updateMessage);
+    connect(m_pService,
+            &RecommendationService::pairsChanged,
+            this,
+            &WRecommendationPanel::updateMessage);
+
+    m_pLive->setChecked(m_pConfig->getValue(kLiveKey, false));
+    m_pModel->setLive(m_pLive->isChecked());
+    connect(m_pLive, &QCheckBox::toggled, this, [this](bool checked) {
+        m_pConfig->setValue(kLiveKey, checked);
+        m_pModel->setLive(checked);
+    });
+    m_pOnlyLong->setChecked(m_pConfig->getValue(kOnlyLongKey, true));
+    m_pModel->setWithShort(!m_pOnlyLong->isChecked());
+    connect(m_pOnlyLong, &QCheckBox::toggled, this, [this](bool checked) {
+        m_pConfig->setValue(kOnlyLongKey, checked);
+        m_pModel->setWithShort(!checked);
+    });
+    m_pTargetRange->setValue(m_pConfig->getValue(kTargetRangeKey, kDefaultTargetRange));
+    m_pModel->setTargetRange(m_pTargetRange->value());
+    connect(m_pTargetRange, &QSpinBox::valueChanged, this, [this](int percent) {
+        m_pConfig->setValue(kTargetRangeKey, percent);
+        m_pModel->setTargetRange(percent);
+    });
+    // After the table, which selects the same candidate again after a reset.
+    connect(m_pModel,
+            &QAbstractItemModel::modelReset,
+            this,
+            &WRecommendationPanel::updateSelected);
+    connect(m_pTable->selectionModel(),
+            &QItemSelectionModel::selectionChanged,
+            this,
+            &WRecommendationPanel::updateSelected);
+    const int tab = m_pConfig->getValue(kTabKey, 0);
+    m_pTabs->setCurrentIndex(tab >= 0 && tab < kNumRecommendationTabs ? tab : 0);
+    slotTabChanged(m_pTabs->currentIndex());
+    connect(m_pTabs,
+            &QTabBar::currentChanged,
+            this,
+            &WRecommendationPanel::slotTabChanged);
     updateSource();
 
     m_pShowControl = make_parented<ControlProxy>(QStringLiteral("[Skin]"),
@@ -275,6 +406,7 @@ WRecommendationPanel::WRecommendationPanel(QWidget* pParent,
 WRecommendationPanel::~WRecommendationPanel() {
     emit closing();
     m_pService->setActive(false);
+    m_pService->setSelected(nullptr);
 }
 
 void WRecommendationPanel::slotShowChanged(double value) {
@@ -290,11 +422,13 @@ void WRecommendationPanel::showEvent(QShowEvent* pEvent) {
     QWidget::showEvent(pEvent);
     m_pService->setActive(true);
     updateSource();
+    updateSelected();
 }
 
 void WRecommendationPanel::hideEvent(QHideEvent* pEvent) {
     QWidget::hideEvent(pEvent);
     m_pService->setActive(false);
+    m_pService->setSelected(nullptr);
 }
 
 void WRecommendationPanel::resizeEvent(QResizeEvent* pEvent) {
@@ -366,6 +500,27 @@ void WRecommendationPanel::activate(int row) {
 #endif
 }
 
+void WRecommendationPanel::slotTabChanged(int index) {
+    const auto tab = static_cast<RecommendationTab>(index);
+    m_pConfig->setValue(kTabKey, index);
+    for (QWidget* pWidget : std::initializer_list<QWidget*>{m_pLive,
+                 m_pOnlyLong,
+                 m_pTargetRangeDown,
+                 m_pTargetRange,
+                 m_pTargetRangeUp}) {
+        pWidget->setVisible(tab != RecommendationTab::OutroIntro);
+    }
+    // The stop button goes with the rows.
+    m_pService->preview()->stop();
+    m_pModel->setTab(tab);
+    for (int column = 0; column < RecommendationModel::NumColumns; ++column) {
+        m_pTable->setColumnHidden(column, !m_pModel->isColumnUsed(column));
+    }
+    m_pTable->fitBlocksColumn();
+    m_pService->setPairsWanted(tab != RecommendationTab::OutroIntro);
+    updateMessage();
+}
+
 void WRecommendationPanel::slotFilterChanged() {
     const int mode = m_pTempoMode->currentData().toInt();
     const bool useFileBpm = m_pTempoReference->currentData().toBool();
@@ -395,6 +550,8 @@ void WRecommendationPanel::togglePreview(int row, int block) {
 
 void WRecommendationPanel::updateSource() {
     const auto& source = m_pService->source();
+    // A chosen phrase counts even if it is over.
+    m_pLive->setEnabled(!m_pService->chosenStart());
     m_pCover->setCover(source.cover);
     m_pCover->setVisible(source.deck > 0);
     m_pDeckLabel->setVisible(source.deck > 0);
@@ -414,6 +571,11 @@ void WRecommendationPanel::updateSource() {
     updateMessage();
 }
 
+void WRecommendationPanel::updateSelected() {
+    m_pService->setSelected(
+            isVisible() ? m_pModel->candidate(m_pTable->selectedRow()) : nullptr);
+}
+
 void WRecommendationPanel::updateMessage() {
     const auto& recommendations = m_pService->recommendations();
     QString message;
@@ -430,6 +592,8 @@ void WRecommendationPanel::updateMessage() {
     default:
         if (m_pService->source().deck == 0) {
             message = tr("Load a track to a deck to get recommendations.");
+        } else if (m_pModel->tab() != RecommendationTab::OutroIntro) {
+            message = tr("Comparing the phrases …");
         } else if (m_pService->isUpToDate()) {
             message = tr("This track has neither an outro nor a groove phrase.");
         }
@@ -451,10 +615,24 @@ void WRecommendationPanel::setTrackTableRowHeight(int rowHeight) {
 void WRecommendationPanel::restoreColumns() {
     QStringList stored =
             m_pConfig->getValueString(kColumnsKey).split(QLatin1Char(','));
-    if (stored.size() == RecommendationModel::NumColumns - 1) {
-        // From before there was a blocks column.
-        stored.insert(RecommendationModel::ColumnBlocks, QStringLiteral("0"));
+    // From before there were columns for pairs of phrases, one for the check
+    // mark and, first of all, one for the blocks.
+    if (stored.size() >= RecommendationModel::NumColumns - 5 &&
+            stored.size() < RecommendationModel::NumColumns) {
+        const auto missing = RecommendationModel::NumColumns - stored.size();
+        if (missing >= 4) {
+            stored.insert(RecommendationModel::ColumnSession, QStringLiteral("0"));
+        }
+        for (const int column : {RecommendationModel::ColumnSource,
+                     RecommendationModel::ColumnKeyFit,
+                     RecommendationModel::ColumnVocals}) {
+            stored.insert(column, QStringLiteral("0"));
+        }
+        if (missing == 5) {
+            stored.insert(RecommendationModel::ColumnBlocks, QStringLiteral("0"));
+        }
     }
+    m_columnWidths.resize(RecommendationModel::NumColumns);
     for (int column = 0; column < RecommendationModel::NumColumns; ++column) {
         int width = kDefaultWidths[column];
         if (stored.size() == RecommendationModel::NumColumns) {
@@ -463,6 +641,7 @@ void WRecommendationPanel::restoreColumns() {
                 width = storedWidth;
             }
         }
+        m_columnWidths[column] = width;
         m_pTable->setColumnWidth(column, width);
     }
     m_pTable->fitBlocksColumn();
@@ -470,8 +649,8 @@ void WRecommendationPanel::restoreColumns() {
 
 void WRecommendationPanel::saveColumns() {
     QStringList widths;
-    for (int column = 0; column < RecommendationModel::NumColumns; ++column) {
-        widths.append(QString::number(m_pTable->columnWidth(column)));
+    for (const int width : std::as_const(m_columnWidths)) {
+        widths.append(QString::number(width));
     }
     m_pConfig->setValue(kColumnsKey, widths.join(QLatin1Char(',')));
 }

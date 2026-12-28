@@ -5,11 +5,15 @@
 #include <QList>
 #include <QSet>
 #include <QString>
+#include <array>
 #include <atomic>
 #include <optional>
 #include <vector>
 
 #include "library/recommendations/phraseblocks.h"
+
+class QSqlDatabase;
+class QSqlQuery;
 
 namespace mixxx {
 namespace recommendations {
@@ -20,6 +24,28 @@ enum class Model {
     Clap = 1,
 };
 constexpr int kNumModels = 2;
+
+/// How well a phrase fits each of the 24 keys, in the order of ChromaticKey.
+using KeyProfile = std::array<float, 24>;
+
+/// What the atlas has measured in the stems of a phrase.
+struct PhraseSound {
+    /// Loudness in LUFS after the track was levelled; silence is -70.
+    bool hasStems{false};
+    float drums{-70.f};
+    float bass{-70.f};
+    float vocals{-70.f};
+    /// The key without the drums.
+    bool hasKey{false};
+    float keyStrength{0.f};
+    KeyProfile keyProfile{};
+};
+
+/// How alike two phrases sound, per model.
+struct PairSimilarity {
+    float mert{0.f};
+    float clap{0.f};
+};
 
 /// The "Phrasen-Atlas": an SQLite database next to the Mixxx database that
 /// holds, for every phrase, what two neural networks make of its sound. It is
@@ -55,6 +81,19 @@ class PhraseAtlas {
         return m_index;
     }
 
+    /// Levels and keys. Empty if the atlas has none; that is no error.
+    const QHash<int, PhraseSound>& sounds() const {
+        return m_sounds;
+    }
+
+    /// Compares each of `sources` with each of `targets`: one row per source.
+    /// The targets are read one by one and dropped again, together they take
+    /// hundreds of megabytes. All must be in the index. Empty on a
+    /// read error or if cancelled.
+    std::vector<PairSimilarity> compare(const QList<int>& sources,
+            const QList<int>& targets,
+            const std::atomic<bool>& cancel) const;
+
     /// The vector of one phrase: the average sound subtracted, scaled so that
     /// the dot product of two of them is their similarity (-1..1). Null if it
     /// has not been fetched.
@@ -72,19 +111,21 @@ class PhraseAtlas {
     };
 
     Status readIndex(const std::atomic<bool>& cancel);
+    void readSounds(const QSqlDatabase& database);
+    static QSqlQuery vectorQuery(const QSqlDatabase& database);
+    /// Reads one vector and prepares it as vector() describes.
+    bool readVector(QSqlQuery* pQuery,
+            int model,
+            int phraseId,
+            std::vector<float>* pValues) const;
 
     QString m_path;
     QDateTime m_modified;
     qint64 m_size{-1};
     Status m_status{Status::NotLoaded};
     QHash<PhraseKey, int> m_index;
+    QHash<int, PhraseSound> m_sounds;
     ModelData m_models[kNumModels];
-};
-
-/// How alike two phrases sound, per model.
-struct PairSimilarity {
-    float mert{0.f};
-    float clap{0.f};
 };
 
 /// The similarity of every phrase one can mix out of with every intro phrase,
@@ -107,6 +148,11 @@ class SimilarityTable {
             const QList<Entry>& intros,
             const std::atomic<bool>& cancel);
 
+    /// One more phrase to mix out of, in place of the one added before. Its
+    /// ranks are those among the pairs of the table. `similarities` has one
+    /// value per intro, in the order given to build().
+    void setExtraSource(int phraseId, const std::vector<PairSimilarity>& similarities);
+
     /// The rank of a pair per model, 0..1, or nothing if one of the phrases
     /// is not in the table.
     std::optional<PairSimilarity> rank(int sourcePhraseId, int introPhraseId) const;
@@ -117,6 +163,11 @@ class SimilarityTable {
     QHash<int, int> m_sourceRows;
     QHash<int, int> m_introColumns;
     std::vector<PairSimilarity> m_ranks;
+    /// All pairs of different tracks, sorted, per model.
+    std::vector<float> m_mertReference;
+    std::vector<float> m_clapReference;
+    int m_extraSource{-1};
+    std::vector<PairSimilarity> m_extraRanks;
 };
 
 /// The best match between two blocks.

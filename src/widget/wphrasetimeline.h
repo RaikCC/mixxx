@@ -62,14 +62,22 @@ class WWaveformViewer;
 ///    click picks the phrase whose end triggers it, the second the phrase
 ///    whose start is jumped to. Letting go of Shift in between drops the
 ///    half-made step. While Shift is held the block under the pointer glows.
-///  - A right click on a block removes a step, see
-///    PhraseProgramSteps::removeOneAt(). Shift + right click removes them all.
+///  - A right click on a block chooses its phrase as the one to recommend
+///    something for (RecommendationService), or ends that.
+///  - Shift + right click on a block removes a step, see
+///    PhraseProgramSteps::removeOneAt(). Ctrl + Shift + right click anywhere
+///    removes them all.
 ///
 /// Programme steps are shown as pennants with the number of the step: a black
 /// one at the right end of the phrase that triggers it, pointing out of the
 /// block, and a white one at the left end of the phrase that is jumped to,
 /// pointing into it. The two phrases of the step that fires next pulse in
 /// their fill colour.
+///
+/// A white frame marks the part of a track the recommendations refer to (see
+/// PhraseMatchMarks): dashed for the candidate that is selected in the list,
+/// solid once it has been loaded. A pink frame marks the phrase the user has
+/// chosen.
 ///
 /// The height can also be changed by dragging the top edge of the strip.
 ///
@@ -86,6 +94,9 @@ class WPhraseTimeline : public WWidget {
     bool eventFilter(QObject* pObject, QEvent* pEvent) override;
 
     void setup(const QDomNode& node, const SkinContext& context);
+
+  signals:
+    void phraseChosen(const QString& group, const PhrasePointer& pPhrase);
 
   protected:
     void paintEvent(QPaintEvent* pEvent) override;

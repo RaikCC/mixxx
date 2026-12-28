@@ -652,7 +652,8 @@ Phrase hat ihren eigenen Anfang und ihre eigene Länge, es gibt kein Raster.
   - **Die Maus im Streifen** (alles in `WPhraseTimeline`):
     Klick = Sprung an den Phrasenanfang; Ziehen = Deck bewegen; Strg + Klick
     auf zwei Blöcke = Align (oben); Shift + Klick auf zwei Blöcke =
-    Programmschritt anlegen; Rechtsklick = einen Schritt löschen, Shift +
+    Programmschritt anlegen; Rechtsklick = Phrase für Empfehlungen
+    wählen; Shift + Rechtsklick = einen Schritt löschen, Strg + Shift +
     Rechtsklick = alle. Einzelheiten folgen.
   - **Ziehen bewegt das Deck** (2026-12-10): Mit gedrückter Taste seitwärts
     gezogen folgt das Deck der Zeile dem Zeiger — die Blöcke bleiben unter der
@@ -735,13 +736,14 @@ Phrase hat ihren eigenen Anfang und ihre eigene Länge, es gibt kein Raster.
     feuern (Loop auf dem Auslöser-Deck), pulsiert nichts. Wimpel und
     Pulsieren gibt es nur im Streifen, nicht in den Waveforms (Raiks
     Entscheidung).
-  - **Löschen:** Rechtsklick auf einen Block löscht **einen** Schritt: zuerst
+  - **Löschen:** Shift + Rechtsklick auf einen Block löscht **einen** Schritt: zuerst
     den, den sein Ende auslösen würde (bei mehreren den mit der kleinsten
     Nummer), komplett mit dem Ziel beim Partner; gibt es keinen solchen, den
     ersten, der zu diesem Block springt. Sonst passiert nichts. In Bewegung
     ist genaues Klicken schwer, deshalb diese feste Reihenfolge statt
-    Treffen einzelner Wimpel. Shift + Rechtsklick irgendwo im Streifen löscht
-    alle.
+    Treffen einzelner Wimpel. Strg + Shift + Rechtsklick irgendwo im
+    Streifen löscht alle. (Bis 2026-12-28 ohne Shift bzw. nur mit Shift; der
+    einfache Rechtsklick wählt seitdem die Phrase für die Empfehlungen.)
   - **Was als „überspielt" zählt** (`PhraseProgram::process()`):
     - Nur Vorwärts-Abspielen, auch mit gebogenem Tempo (Jogwheel-Rand).
       Scratchen, Ziehen mit der Maus, Rückwärtslauf und Sprünge über das Ende
@@ -1049,7 +1051,11 @@ von `atlas.py`, hier nur gelesen), Pfad auf der Einstellungsseite „Phrases"
 - Daumen gelten für genau einen Ausgangs- plus einen Intro-Block und liegen in
   `phrase_thumbs.json` neben der Mixxx-DB (kein Schema-Eingriff). Runter:
   ausgegraut ans Ende. Blöcke werden an der Überlappung wiedererkannt, eine
-  Raster-Korrektur verliert sie nicht.
+  Raster-Korrektur verliert sie nicht. Unter `context` steht zum Auswerten,
+  wie es zu dem Vorschlag kam (`thumbContext()`): Tab, eigene Wahl oder
+  Automatik, Typ und Nummer der Phrasen, Werte, Platz in der Liste, Tempo,
+  Filter. **Versionen vor 2026-12-28 werfen `context` beim nächsten Daumen
+  für alle Einträge weg.**
 - **Dial:** Das Panel ist die Station nach der Track-Tabelle. Mit Fokus dort
   nehmen Load-Tasten und `[Library],MoveVertical` die Liste
   (`FocusWidget::Recommendations`, Wert 8, hinter `Unknown`, damit die alten
@@ -1076,11 +1082,78 @@ von `atlas.py`, hier nur gelesen), Pfad auf der Einstellungsseite „Phrases"
   Gerät vorgesehen, zurückzuschicken blieb am 2026-12-28 ohne Wirkung.
 - Die Spalte „Preview" bekommt den Platz, den die anderen lassen
   (`fitBlocksColumn()`), mindestens 110 px.
-- **Grüner Haken** vor dem Titel, hier und in den Track-Tabellen: gespielt, seit
-  Mixxx gestartet wurde (`track/sessionplayedtracks`, nur im Speicher). Die
-  Spalte `played` allein reicht nicht, sie bleibt nach einem Absturz stehen. Ab
-  wann ein Track als gespielt zählt, entscheidet wie bisher `SetlogFeature`;
-  das Häkchen „gespielt" von Hand zu setzen oder zu löschen wirkt mit.
+- **Grüner Haken:** gespielt, seit Mixxx gestartet wurde
+  (`track/sessionplayedtracks`, nur im Speicher). Eigene Spalte „✓ Session" in
+  allen Listen mit Bibliotheks-Tracks und „✓" im Panel. Die Spalte `played`
+  allein reicht nicht, sie bleibt nach einem Absturz stehen. Ab wann ein Track
+  als gespielt zählt, entscheidet wie bisher `SetlogFeature`; das Häkchen
+  „gespielt" von Hand zu setzen oder zu löschen wirkt mit.
+  - `Track::setPlayCounter()` darf den Haken nicht löschen: `TrackDAO` setzt
+    beim Laden erst die Anzahl und zuletzt das Flag, dazwischen sieht es nach
+    „nicht gespielt" aus. So verschwanden die Haken beim Anwählen
+    (2026-12-28, Test `sessionPlayedSurvivesReloadingTheTrack`).
+  - Die Spalte `session_played` hängt am Ende von `library_cache_view`, damit
+    sich die Nummern der anderen Spalten nicht verschieben (die gespeicherte
+    Sortierung enthält eine). `WTrackTableViewHeader` stellt sie einmalig vor
+    den Titel. Sortiert wird nach `played`, `SortColumnId::SessionPlayed` = 33.
+- **Tabs Blend, Layer, Groove** (2026-12-28, `phrasepairs`, `RecommendationTab`):
+  zwei *einzelne* Phrasen gleichzeitig, nicht die verschmolzenen Blöcke des
+  ersten Tabs. Eine Zeile je Track mit dem besten Paar, „From" nennt die Phrase
+  des laufenden Tracks; weitere passende Phrasen leuchten mit, die mit dem
+  weißen Strich ist die, an der geladen wird.
+  - *Ruhig*: Drums und Bass unter −24 LUFS, jeder Typ außer Trim. *Groove*: Typ
+    Groove oder Drop mit Drums. *Beat*: Intro oder Outro mit Drums, nur als
+    Unterlage in Layer, nicht im Tab Groove. Alles ab 16 Beats. Ohne Stems zählt der Typ.
+  - Blend (ruhig + ruhig) und Groove (Groove + Groove) sortieren nach
+    Klangfarbe, und zwar nach MERT, CLAP steht daneben. Layer (ruhig über
+    Groove, Drop, Intro oder Outro mit Drums, je eine Gruppe pro Richtung) sortiert nach Tonart: Klangfarbe
+    versagt da, weil die beiden Phrasen verschiedene Aufgaben haben.
+  - Tonart = Korrelation der 24 Tonart-Werte ohne Drums, aus der Phrase (P),
+    ersatzweise aus bis zu zwei Phrasen davor und danach (N), sonst unsicher
+    (?). **Nie aus dem Gesamttrack** (Raik): Tracks ändern sich zu stark.
+    Deshalb fehlt hier auch die Tonart-Spalte des Tracks.
+  - Prozentwerte: besser als so viel Prozent einer Stichprobe aller Paare
+    (je 200 Phrasen). Sortiert wird nach dem Rohwert, oben sind die
+    Prozentwerte gleich.
+  - „Live": nur die laufende Phrase und die kommenden. Standard ist aus, die
+    Tabs sind zum Vorbereiten gedacht.
+  - Prozentfeld mit − und + (Zehnerschritte, freie Eingabe, ab Werk 30 %): nur
+    Phrasen, die in diesem Teil des neuen Tracks beginnen, von vorne gezählt
+    (`PairLimits`). 100 % = ganzer Track.
+  - „≥ 16" (ab Werk an): Phrasen unter 16 Beats zählen auf beiden Seiten nicht.
+    Die Ränge beziehen sich immer auf die langen.
+  - Gerechnet wird nur, solange einer der drei Tabs offen ist. Die Vektoren der
+    Kandidaten werden einzeln gelesen und verworfen (`PhraseAtlas::compare()`).
+  - Geprüft an Raiks Paaren: Hell Or Heaven ↔ Nero (Blend) 1/1, TECHY MF ↔ 2001
+    (Groove) 2/2, A Bloody Beginning ↔ I Am Here (Layer) 2/3, Smoke ↔ Eyes On Me
+    (Layer) 7/12; das erste Buildup von Smoke allein nur 17, seine Tonart ist
+    kaum messbar.
+- **Markierung im Phrasen-Streifen** (`phrasematchmarks`, alle Tabs): weißer
+  Rahmen um die Phrase des laufenden Tracks, für die der Vorschlag gilt.
+  Gestrichelt für den in der Liste ausgewählten, durchgezogen nach dem Laden
+  auf ein Deck. Der durchgezogene bleibt, bis der Bezugstrack von allen Decks
+  verschwunden ist oder für ihn ein anderer Vorschlag geladen wird.
+- **Phrase selbst wählen:** Rechtsklick auf einen Block im Phrasen-Streifen
+  (`toggleChosenPhrase()`), pinker Rahmen; noch ein Rechtsklick darauf hebt es
+  auf. Alle vier Tabs suchen dann nur für diese Phrase, auch wenn sie kürzer als
+  16 Beats oder schon vorbei ist („Live" ist so lange grau). In Outro → Intro
+  ersetzt sie die Outros; ihr Rang bezieht sich auf dieselben Paare wie sonst
+  (`setExtraSource()`). Ihr Deck bleibt der Bezug, auch wenn ein anderes führt.
+  Auswerfen, Überladen oder Löschen der Phrase setzt die Wahl zurück.
+- **Doppelklick in der Liste** lädt auf das erste stehende Deck, das nicht der
+  Bezug ist; bei zwei sichtbaren Decks nur auf 1 oder 2. Gibt es keins, gilt
+  Mixxx' Regel (erstes stehendes Deck). Die Trackliste ist unverändert.
+- **Dial drücken** (`[Library],MoveFocus`): feste Reihenfolge Suchfeld →
+  Seitenleiste → Trackliste → Empfehlungen (`moveFocusInLibrary()`), auch
+  rückwärts. Der Dial-Knopf ist direkt auf `MoveFocus` gelegt und schickt
+  beim Drücken den MIDI-Wert 127; das zählt als **ein** Schritt
+  (`focusSteps()`). Früher wurden daraus 127 Tab-Tasten an Qt, deren Kette
+  auch an Links und Knöpfen hält, daher das Springen. Ohne die Umrechnung
+  liefe es bei vier Stationen rückwärts (127 mod 4 = 3). Ausgeblendetes und Abgeschaltetes wird übersprungen, z. B.
+  das Suchfeld in Auto DJ. Die Tab-Taste geht weiter durch die Kette von Qt.
+- **Ohne Intro** zählt der erste Groove-Block als Einstieg
+  (`buildTargetBlocks()`), so wie ohne Outro der letzte als Ausstieg; der
+  Tooltip sagt es.
 
 **Abspielen hat Vorrang:** Lesen und Rechnen laufen in einem eigenen Thread mit
 `QThread::IdlePriority` (unter Linux `SCHED_IDLE`). Alle Outro- mal

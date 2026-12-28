@@ -63,7 +63,10 @@ Thumb PhraseThumbs::get(const ThumbEnd& source, const ThumbEnd& intro) const {
     return i < 0 ? Thumb::None : m_entries[i].thumb;
 }
 
-void PhraseThumbs::set(const ThumbEnd& source, const ThumbEnd& intro, Thumb thumb) {
+void PhraseThumbs::set(const ThumbEnd& source,
+        const ThumbEnd& intro,
+        Thumb thumb,
+        const QJsonObject& context) {
     const int i = find(source, intro);
     if (i >= 0) {
         m_entries.removeAt(i);
@@ -72,19 +75,24 @@ void PhraseThumbs::set(const ThumbEnd& source, const ThumbEnd& intro, Thumb thum
         m_entries.append(Entry{source,
                 intro,
                 thumb,
-                QDateTime::currentDateTime().toString(Qt::ISODate)});
+                QDateTime::currentDateTime().toString(Qt::ISODate),
+                context});
     }
 }
 
 QByteArray PhraseThumbs::toJson() const {
     QJsonArray thumbs;
     for (const Entry& entry : m_entries) {
-        thumbs.append(QJsonObject{
+        QJsonObject object{
                 {QStringLiteral("source"), endToJson(entry.source)},
                 {QStringLiteral("intro"), endToJson(entry.intro)},
                 {QStringLiteral("thumb"), static_cast<int>(entry.thumb)},
                 {QStringLiteral("date"), entry.date},
-        });
+        };
+        if (!entry.context.isEmpty()) {
+            object.insert(QStringLiteral("context"), entry.context);
+        }
+        thumbs.append(object);
     }
     return QJsonDocument(QJsonObject{
                                  {QStringLiteral("version"), 1},
@@ -110,7 +118,8 @@ bool PhraseThumbs::fromJson(const QByteArray& json) {
         entries.append(Entry{endFromJson(object.value(QStringLiteral("source")).toObject()),
                 endFromJson(object.value(QStringLiteral("intro")).toObject()),
                 thumb > 0 ? Thumb::Up : Thumb::Down,
-                object.value(QStringLiteral("date")).toString()});
+                object.value(QStringLiteral("date")).toString(),
+                object.value(QStringLiteral("context")).toObject()});
     }
     m_entries = entries;
     return true;

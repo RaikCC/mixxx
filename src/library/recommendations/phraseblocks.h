@@ -41,6 +41,10 @@ struct PhraseBlock {
 QList<PhraseBlock> buildPhraseBlocks(
         QList<PhraseSpan> phrases, PhraseType type, double framesPerBeat);
 
+/// The phrase that starts at `startFrame`, as a block of its own.
+std::optional<PhraseBlock> buildSingleBlock(
+        const QList<PhraseSpan>& phrases, double startFrame);
+
 /// All blocks of a track, in track order, each as one span of its type. Two
 /// phrases of a type belong together under the same rule as above.
 QList<PhraseSpan> buildAllBlocks(QList<PhraseSpan> phrases, double framesPerBeat);
@@ -59,6 +63,10 @@ struct SourceBlocks {
 /// Where one can mix out of a track: every outro block, or, without an outro,
 /// the last groove block.
 SourceBlocks buildSourceBlocks(const QList<PhraseSpan>& phrases, double framesPerBeat);
+
+/// Where one can mix into a track: every intro block, or, without an intro, the
+/// first groove block. The type of the blocks tells which.
+QList<PhraseBlock> buildTargetBlocks(const QList<PhraseSpan>& phrases, double framesPerBeat);
 
 /// The identity of a phrase in the atlas. The atlas stores whole frames,
 /// rounded like Python's round().

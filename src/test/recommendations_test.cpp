@@ -9,6 +9,9 @@
 #include "library/recommendations/phraseatlas.h"
 #include "library/recommendations/phraseatlasindex.h"
 #include "library/recommendations/phraseblocks.h"
+#include "library/librarycontrol.h"
+#include "library/recommendations/phrasematchmarks.h"
+#include "library/recommendations/phrasepairs.h"
 #include "library/recommendations/phrasethumbs.h"
 
 using namespace mixxx;
@@ -83,10 +86,39 @@ TEST(PhraseBlocksTest, SourceIsEveryOutroOrTheLastGroove) {
     EXPECT_FALSE(source.isGrooveFallback);
 }
 
+TEST(PhraseBlocksTest, TargetIsEveryIntroOrTheFirstGroove) {
+    QList<PhraseSpan> phrases{span(PhraseType::Drop, 0, 32),
+            span(PhraseType::Groove, 32, 64),
+            span(PhraseType::Groove, 64, 96),
+            span(PhraseType::Drop, 96, 128),
+            span(PhraseType::Groove, 128, 160)};
+    auto target = buildTargetBlocks(phrases, kBeat);
+    ASSERT_EQ(1, target.size());
+    EXPECT_EQ(PhraseType::Groove, target[0].type);
+    EXPECT_DOUBLE_EQ(32 * kBeat, target[0].startFrame());
+    EXPECT_EQ(2, target[0].phrases.size());
+
+    phrases.append(span(PhraseType::Intro, 160, 192));
+    target = buildTargetBlocks(phrases, kBeat);
+    ASSERT_EQ(1, target.size());
+    EXPECT_EQ(PhraseType::Intro, target[0].type);
+
+    EXPECT_TRUE(buildTargetBlocks({span(PhraseType::Drop, 0, 32)}, kBeat).isEmpty());
+}
+
 TEST(PhraseKeyTest, RoundsLikePython) {
     EXPECT_EQ(2, PhraseKey::fromFrames(1, 2.5, 4.0).startFrame);
     EXPECT_EQ(4, PhraseKey::fromFrames(1, 3.5, 4.0).startFrame);
     EXPECT_EQ(-2, PhraseKey::fromFrames(1, -1.6, 4.0).startFrame);
+}
+
+TEST(LibraryFocusTest, ButtonIsOneStep) {
+    // A button that is mapped directly: pressed and released.
+    EXPECT_EQ(1, LibraryControl::focusSteps(127.0));
+    EXPECT_EQ(0, LibraryControl::focusSteps(0.0));
+    EXPECT_EQ(1, LibraryControl::focusSteps(1.0));
+    EXPECT_EQ(-1, LibraryControl::focusSteps(-1.0));
+    EXPECT_EQ(3, LibraryControl::focusSteps(3.0));
 }
 
 TEST(TempoFilterTest, DeviationAndSides) {
@@ -132,6 +164,21 @@ TEST(PhraseThumbsTest, BelongsToOneCombination) {
 
     thumbs.set(outro, intro, Thumb::None);
     EXPECT_EQ(0, thumbs.size());
+}
+
+TEST(PhraseThumbsTest, ContextIsKept) {
+    PhraseThumbs thumbs;
+    const ThumbEnd source{1, 0, 100, "a"};
+    const ThumbEnd intro{2, 0, 100, "b"};
+    thumbs.set(source, intro, Thumb::Up, QJsonObject{{"tab", "layer"}});
+    PhraseThumbs loaded;
+    ASSERT_TRUE(loaded.fromJson(thumbs.toJson()));
+    // Another thumb does not touch it.
+    loaded.set(source, ThumbEnd{3, 0, 100, "c"}, Thumb::Down);
+    EXPECT_TRUE(loaded.toJson().contains("\"tab\": \"layer\""));
+    // A new one for the same transition replaces it.
+    loaded.set(source, intro, Thumb::Up, QJsonObject{{"tab", "blend"}});
+    EXPECT_FALSE(loaded.toJson().contains("layer"));
 }
 
 TEST(PhraseThumbsTest, UnreadableFileIsMovedAside) {
@@ -284,6 +331,221 @@ TEST_F(PhraseAtlasTest, BestPairOfTwoBlocksCounts) {
     // A block that is not in the atlas has no match.
     const PhraseBlock unknown{PhraseType::Intro, 1, {{PhraseType::Intro, 5, 1005}}};
     EXPECT_FALSE(matchBlocks(table, atlas.index(), 1, outro, 3, unknown));
+}
+
+TEST_F(PhraseAtlasTest, RolesAndKeysOfPhrases) {
+    // 32 beats each.
+    constexpr double kPhrase = 32 * kBeat;
+    const auto range = [&](int i, PhraseType type) {
+        return PhraseSpan{type, i * kPhrase, (i + 1) * kPhrase};
+    };
+    exec("CREATE TABLE pegel (phrase_id integer, signal text, lufs real)");
+    exec("CREATE TABLE tonart (phrase_id integer, signal text, staerke real, korr24 blob)");
+    const auto addKey = [&](int id, const QString& signal, double strength, int best) {
+        KeyProfile profile{};
+        profile[best] = 1.f;
+        QSqlQuery query(m_db);
+        query.prepare("INSERT INTO tonart VALUES (?, ?, ?, ?)");
+        query.addBindValue(id);
+        query.addBindValue(signal);
+        query.addBindValue(strength);
+        query.addBindValue(QByteArray(
+                reinterpret_cast<const char*>(profile.data()), sizeof(profile)));
+        ASSERT_TRUE(query.exec());
+    };
+    const auto addLevels = [&](int id, const QString& drums, const QString& bass, const QString& vocals) {
+        exec(QStringLiteral("INSERT INTO pegel VALUES (%1,'drums',%2),"
+                            "(%1,'bass',%3),(%1,'vocals',%4)")
+                        .arg(QString::number(id), drums, bass, vocals));
+    };
+    for (int i = 0; i < 6; ++i) {
+        exec(QStringLiteral("INSERT INTO phrase VALUES (%1, 7, %2, %3, 1)")
+                        .arg(i + 1)
+                        .arg(static_cast<int>(i * kPhrase))
+                        .arg(static_cast<int>((i + 1) * kPhrase)));
+        addVector(i + 1, "mert2", QByteArray(24 * 1024 * 2, 1));
+        addVector(i + 1, "clap2", QByteArray(960 * 4, 1));
+    }
+    addLevels(1, "NULL", "-45", "-20");  // quiet buildup, key unclear
+    addLevels(2, "-18", "-19", "-22");   // groove
+    addLevels(3, "-18", "-19", "-22");   // not a groove by type
+    addLevels(4, "-40", "-20", "-40");   // breakdown with bass
+    addLevels(5, "-30", "-60", "NULL");  // trim: never
+    // Phrase 6 has no stems.
+    addKey(1, "ohne_drums", 0.4, 3);
+    addKey(2, "ohne_drums", 0.8, 7);
+    addKey(2, "master", 0.9, 1); // without drums takes precedence
+    addKey(6, "master", 0.4, 9);
+
+    PhraseAtlas atlas;
+    ASSERT_EQ(PhraseAtlas::Status::Ok, atlas.load(m_path, m_cancel));
+    const auto phrases = analyzePhrases(7,
+            {range(5, PhraseType::Breakdown),
+                    range(0, PhraseType::Buildup),
+                    range(1, PhraseType::Groove),
+                    range(2, PhraseType::Bridge),
+                    range(3, PhraseType::Breakdown),
+                    range(4, PhraseType::Trim)},
+            kBeat,
+            atlas);
+    ASSERT_EQ(6, phrases.size());
+    EXPECT_EQ(PhraseRole::Quiet, phrases[0].traits.role);
+    EXPECT_EQ(PhraseRole::Groove, phrases[1].traits.role);
+    EXPECT_EQ(PhraseRole::None, phrases[2].traits.role);
+    EXPECT_EQ(PhraseRole::None, phrases[3].traits.role);
+    EXPECT_EQ(PhraseRole::None, phrases[4].traits.role);
+    EXPECT_EQ(PhraseRole::Quiet, phrases[5].traits.role);
+    EXPECT_EQ(2, phrases[5].block.firstNumber);
+    EXPECT_TRUE(phrases[0].traits.hasVocals);
+    EXPECT_FALSE(phrases[3].traits.hasVocals);
+
+    EXPECT_EQ(KeyOrigin::Neighbours, phrases[0].traits.keyOrigin);
+    EXPECT_EQ(8, phrases[0].traits.keyId());
+    EXPECT_EQ(KeyOrigin::Phrase, phrases[1].traits.keyOrigin);
+    EXPECT_EQ(8, phrases[1].traits.keyId());
+    EXPECT_EQ(KeyOrigin::Uncertain, phrases[5].traits.keyOrigin);
+    EXPECT_EQ(10, phrases[5].traits.keyId());
+    EXPECT_FALSE(phrases[4].traits.keyOrigin == KeyOrigin::Phrase);
+    EXPECT_NEAR(1.0, *keyFit(phrases[1].traits, phrases[1].traits), 1e-5);
+    EXPECT_FALSE(keyFit(phrases[1].traits, PhraseTraits()));
+
+    // A fill of 8 beats is too short to mix over.
+    const auto fill = analyzePhrases(
+            7, {{PhraseType::Groove, 0, 8 * kBeat}}, kBeat, atlas);
+    EXPECT_TRUE(fill[0].traits.isShort);
+    // An intro with drums; phrase 2 has the levels.
+    const auto intro = analyzePhrases(7, {range(1, PhraseType::Intro)}, kBeat, atlas);
+    EXPECT_EQ(PhraseRole::Beat, intro[0].traits.role);
+    EXPECT_FALSE(phrases[1].traits.isShort);
+}
+
+TEST_F(PhraseAtlasTest, CompareEqualsTheTable) {
+    addPhrase(1, 1, 0, 1, 0, 1, 0);
+    addPhrase(2, 2, 0, 0.9f, 0.1f, 0, 1);
+    addPhrase(3, 3, 0, -1, 0.5f, 1, 0.1f);
+    PhraseAtlas atlas;
+    ASSERT_EQ(PhraseAtlas::Status::Ok, atlas.load(m_path, m_cancel));
+    // An atlas without levels and keys is fine.
+    EXPECT_TRUE(atlas.sounds().isEmpty());
+    const auto pairs = atlas.compare({1}, {2, 3}, m_cancel);
+    ASSERT_EQ(2u, pairs.size());
+    EXPECT_GT(pairs[0].mert, pairs[1].mert);
+    EXPECT_LT(pairs[0].clap, pairs[1].clap);
+    ASSERT_TRUE(atlas.fetchVectors({1, 2}, m_cancel));
+    const auto* pA = atlas.vector(Model::Mert, 1);
+    const auto* pB = atlas.vector(Model::Mert, 2);
+    float sum = 0.f;
+    for (size_t i = 0; i < pA->size(); ++i) {
+        sum += (*pA)[i] * (*pB)[i];
+    }
+    EXPECT_NEAR(sum, pairs[0].mert, 1e-4);
+
+    // A phrase that is added later gets the ranks it would have had.
+    ASSERT_TRUE(atlas.fetchVectors({1, 2, 3}, m_cancel));
+    SimilarityTable table;
+    ASSERT_TRUE(table.build(atlas, {{1, 1}}, {{2, 2}, {3, 3}}, m_cancel));
+    EXPECT_FALSE(table.rank(9, 2));
+    table.setExtraSource(9, pairs);
+    for (const int intro : {2, 3}) {
+        EXPECT_NEAR(table.rank(1, intro)->mert, table.rank(9, intro)->mert, 0.26);
+        EXPECT_NEAR(table.rank(1, intro)->clap, table.rank(9, intro)->clap, 0.26);
+    }
+    EXPECT_GT(table.rank(9, 2)->mert, table.rank(9, 3)->mert);
+    m_cancel = true;
+    EXPECT_TRUE(atlas.compare({1}, {2, 3}, m_cancel).empty());
+}
+
+TEST(PhraseMatchMarksTest, LoadedMarkStaysWithItsTrack) {
+    const TrackId a(QVariant(1));
+    const TrackId b(QVariant(2));
+    PhraseMatchMarks::setSelected(PhraseMatchMarks::Mark{a, 100, 200});
+    EXPECT_TRUE(PhraseMatchMarks::selected(a));
+    EXPECT_FALSE(PhraseMatchMarks::selected(b));
+    EXPECT_TRUE(PhraseMatchMarks::selected(a)->covers(110, 210));
+    EXPECT_FALSE(PhraseMatchMarks::selected(a)->covers(200, 300));
+    PhraseMatchMarks::setLoaded({a, 100, 200});
+    PhraseMatchMarks::setLoaded({b, 300, 400});
+    PhraseMatchMarks::setSelected(std::nullopt);
+    EXPECT_FALSE(PhraseMatchMarks::selected(a));
+    PhraseMatchMarks::retain({a});
+    EXPECT_TRUE(PhraseMatchMarks::loaded(a));
+    EXPECT_FALSE(PhraseMatchMarks::loaded(b));
+    PhraseMatchMarks::retain({});
+}
+
+TEST(PhrasePairsTest, KindsAndBestPair) {
+    EXPECT_EQ(PairKind::Blend, pairKind(PhraseRole::Quiet, PhraseRole::Quiet));
+    EXPECT_EQ(PairKind::LayerOverSource, pairKind(PhraseRole::Groove, PhraseRole::Quiet));
+    EXPECT_EQ(PairKind::LayerOverTarget, pairKind(PhraseRole::Quiet, PhraseRole::Groove));
+    EXPECT_EQ(PairKind::Groove, pairKind(PhraseRole::Groove, PhraseRole::Groove));
+    EXPECT_FALSE(pairKind(PhraseRole::None, PhraseRole::Groove));
+    // Intros and outros with drums are only good to put something over.
+    EXPECT_EQ(PairKind::LayerOverSource, pairKind(PhraseRole::Beat, PhraseRole::Quiet));
+    EXPECT_EQ(PairKind::LayerOverTarget, pairKind(PhraseRole::Quiet, PhraseRole::Beat));
+    EXPECT_FALSE(pairKind(PhraseRole::Beat, PhraseRole::Groove));
+    EXPECT_FALSE(pairKind(PhraseRole::Groove, PhraseRole::Beat));
+
+    QList<AnalyzedPhrase> sources(2);
+    sources[0].block.phrases = {{PhraseType::Groove, 0, 100}};
+    sources[1].block.phrases = {{PhraseType::Groove, 100, 200}};
+    QList<AnalyzedPhrase> targets(4);
+    for (int i = 0; i < 4; ++i) {
+        targets[i].block.phrases = {
+                {PhraseType::Groove, (3 - i) * 100.0, (4 - i) * 100.0}};
+    }
+    const QList<PhrasePair> pairs{
+            {0, 0, PairKind::Groove, 0.9f, 0.99, 0.5, std::nullopt},
+            {0, 1, PairKind::Groove, 0.8f, 0.95, 0.5, std::nullopt},
+            {0, 2, PairKind::Groove, 0.2f, 0.50, 0.5, std::nullopt},
+            {1, 1, PairKind::Groove, 0.7f, 0.93, 0.5, std::nullopt},
+            {1, 3, PairKind::LayerOverSource, 1.0f, 0.0, 0.0, 0.99},
+    };
+    auto best = bestPair(pairs, PairKind::Groove, sources, targets, {});
+    ASSERT_TRUE(best);
+    EXPECT_EQ(0, best->pair.source);
+    EXPECT_EQ(0, best->pair.target);
+    EXPECT_EQ(QList<int>{1}, best->alsoFitting);
+    // The phrase that is playing still counts, the one before does not.
+    EXPECT_EQ(0, bestPair(pairs, PairKind::Groove, sources, targets, {99.0, {}})->pair.source);
+    EXPECT_EQ(1, bestPair(pairs, PairKind::Groove, sources, targets, {100.0, {}})->pair.source);
+    EXPECT_FALSE(bestPair(pairs, PairKind::Groove, sources, targets, {200.0, {}}));
+    EXPECT_FALSE(bestPair(pairs, PairKind::Blend, sources, targets, {}));
+
+    // Target 0 starts at 300, target 1 at 200, target 2 at 100.
+    best = bestPair(pairs, PairKind::Groove, sources, targets, {{}, 250.0});
+    EXPECT_EQ(1, best->pair.target);
+    EXPECT_TRUE(best->alsoFitting.isEmpty());
+    EXPECT_FALSE(bestPair(pairs, PairKind::Groove, sources, targets, {{}, 100.0}));
+
+    // A chosen source phrase is the only one that counts.
+    best = bestPair(pairs, PairKind::Groove, sources, targets, {{}, {}, false, 1});
+    EXPECT_EQ(1, best->pair.source);
+    // Short phrases only if wanted, except the chosen one.
+    sources[0].traits.isShort = true;
+    targets[0].traits.isShort = true;
+    EXPECT_EQ(1, bestPair(pairs, PairKind::Groove, sources, targets, {})->pair.source);
+    EXPECT_EQ(0, bestPair(pairs, PairKind::Groove, sources, targets, {{}, {}, true, {}})->pair.target);
+    best = bestPair(pairs, PairKind::Groove, sources, targets, {{}, {}, false, 0});
+    EXPECT_EQ(0, best->pair.source);
+    EXPECT_EQ(1, best->pair.target);
+
+    const RankScale scale({3.f, 1.f, 2.f, 4.f});
+    EXPECT_DOUBLE_EQ(0.625, scale.rank(3.f));
+    EXPECT_DOUBLE_EQ(1.0, scale.rank(9.f));
+    EXPECT_DOUBLE_EQ(0.0, RankScale().rank(1.f));
+    EXPECT_EQ(QList<int>({0, 2, 4}), spreadSample({0, 1, 2, 3, 4, 5}, 3));
+}
+
+TEST(PhraseBlocksTest, SingleBlockIsNotMerged) {
+    const QList<PhraseSpan> phrases{{PhraseType::Outro, 200, 300},
+            {PhraseType::Outro, 100, 200},
+            {PhraseType::Drop, 0, 100}};
+    const auto block = buildSingleBlock(phrases, 200);
+    ASSERT_TRUE(block);
+    EXPECT_EQ(PhraseType::Outro, block->type);
+    EXPECT_EQ(2, block->firstNumber);
+    EXPECT_EQ(1, block->phrases.size());
+    EXPECT_FALSE(buildSingleBlock(phrases, 150));
 }
 
 TEST(PhraseBlocksTest, AllBlocksOfATrack) {

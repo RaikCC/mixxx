@@ -10,9 +10,13 @@
 #include "util/parented_ptr.h"
 #include "widget/wbasewidget.h"
 
+class QCheckBox;
 class QComboBox;
 class QDoubleSpinBox;
 class QLabel;
+class QSpinBox;
+class QToolButton;
+class QTabBar;
 class WRecommendationCover;
 class WRecommendationTableView;
 
@@ -23,7 +27,7 @@ class RecommendationModel;
 } // namespace mixxx
 
 /// The recommendations beside the track table of the library: what to mix
-/// into the track that is playing. One tab so far, "Outro → Intro".
+/// into the track that is playing. The tabs are described at RecommendationTab.
 ///
 /// The panel shows and hides itself with [Skin],show_recommendations; the
 /// skin only gives it its place.
@@ -70,8 +74,10 @@ class WRecommendationPanel : public QWidget, public WBaseWidget {
   private:
     void slotShowChanged(double value);
     void slotFilterChanged();
+    void slotTabChanged(int index);
     void updateSource();
     void updateMessage();
+    void updateSelected();
     void restoreColumns();
     void saveColumns();
     void activate(int row);
@@ -82,13 +88,21 @@ class WRecommendationPanel : public QWidget, public WBaseWidget {
     mixxx::recommendations::RecommendationService* const m_pService;
     mixxx::recommendations::RecommendationModel* m_pModel;
 
+    QTabBar* m_pTabs;
     QLabel* m_pDeckLabel;
     WRecommendationCover* m_pCover;
     QLabel* m_pTrackLabel;
     QComboBox* m_pTempoMode;
     QDoubleSpinBox* m_pTempoLimit;
     QComboBox* m_pTempoReference;
+    QCheckBox* m_pLive;
+    QCheckBox* m_pOnlyLong;
+    QToolButton* m_pTargetRangeDown;
+    QSpinBox* m_pTargetRange;
+    QToolButton* m_pTargetRangeUp;
     WRecommendationTableView* m_pTable;
+    /// Hidden columns keep their width here.
+    QList<int> m_columnWidths;
 
     parented_ptr<ControlProxy> m_pShowControl;
 };

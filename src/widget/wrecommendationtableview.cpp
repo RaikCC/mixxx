@@ -10,6 +10,7 @@
 
 #include "library/coverartcache.h"
 #include "library/recommendations/phrasepreview.h"
+#include "library/tabledelegates/sessionplayeddelegate.h"
 #include "moc_wrecommendationtableview.cpp"
 #include "track/trackid.h"
 #include "util/dnd.h"
@@ -90,6 +91,17 @@ class RecommendationDelegate : public QStyledItemDelegate {
             QStyledItemDelegate::paint(pPainter, opt, index);
             paintCover(pPainter, option.rect, pCandidate->track.cover);
             return;
+        case RecommendationModel::ColumnSession: {
+            // Without the icon, which the style would put at the left edge.
+            QStyleOptionViewItem background = opt;
+            initStyleOption(&background, index);
+            background.icon = QIcon();
+            background.features &= ~QStyleOptionViewItem::HasDecoration;
+            m_pView->style()->drawControl(
+                    QStyle::CE_ItemViewItem, &background, pPainter, m_pView);
+            SessionPlayedDelegate::paintCheckMark(pPainter, option.rect, index);
+            return;
+        }
         case RecommendationModel::ColumnKey: {
             const QColor color = index.data(RecommendationModel::KeyColorRole).value<QColor>();
             if (color.isValid()) {
@@ -158,7 +170,7 @@ class RecommendationDelegate : public QStyledItemDelegate {
     }
 
     /// Every block in the colour of its type with a play button, or a stop
-    /// button while it plays. The recommended intro stands out.
+    /// button while it plays. The recommended ones stand out.
     void paintBlocks(QPainter* pPainter,
             const QRect& rect,
             const Candidate& candidate) const {
@@ -177,11 +189,21 @@ class RecommendationDelegate : public QStyledItemDelegate {
                     std::max(1, edges[i + 1] - edges[i] - 1),
                     rect.height());
             const bool isPlaying = m_pPreview->isActive(trackId, blocks[i].startFrame);
-            const bool isRecommended =
+            const bool isBest =
                     blocks[i].startFrame == candidate.intro.startFrame();
+            const bool isRecommended = isBest ||
+                    candidate.alsoFitting.contains(blocks[i].startFrame);
             QColor color = PhraseStyle::color(blocks[i].type);
             color.setAlphaF(isPlaying || isRecommended ? 1.0f : 0.45f);
             pPainter->fillRect(area, color);
+            if (isBest && !candidate.alsoFitting.isEmpty()) {
+                // The one it loads at.
+                pPainter->fillRect(area.left(),
+                        area.bottom() - 1,
+                        area.width(),
+                        2,
+                        QColor(0xff, 0xff, 0xff));
+            }
 
             const double size = std::min(8, std::min(area.width(), area.height()) - 2);
             if (size < 3.0) {

@@ -12,6 +12,7 @@
 #include <cmath>
 
 #include "control/controlobject.h"
+#include "library/recommendations/phrasematchmarks.h"
 #include "moc_wphrasetimeline.cpp"
 #include "skin/legacy/skincontext.h"
 #include "track/phrase.h"
@@ -38,6 +39,9 @@ constexpr qreal kRowGap = 4.0;
 constexpr qreal kUpcomingAlpha = 0.70;
 /// Phrases the deck has already played are dimmed.
 constexpr qreal kPlayedAlpha = 0.25;
+
+/// The frame of the phrase the user wants recommendations for.
+constexpr QRgb kChosenColor = 0xffff3dbb;
 
 /// Height of the zone at the top edge that resizes the strip when dragged.
 /// It lies in the gap above the first row, so it takes nothing from the rows.
@@ -699,13 +703,17 @@ void WPhraseTimeline::handleLeftClick(const Hit& hit, Qt::KeyboardModifiers modi
 }
 
 void WPhraseTimeline::handleRightClick(const Hit& hit, Qt::KeyboardModifiers modifiers) {
-    if (modifiers.testFlag(Qt::ShiftModifier)) {
+    const bool shift = modifiers.testFlag(Qt::ShiftModifier);
+    const bool ctrl = modifiers.testFlag(Qt::ControlModifier);
+    if (shift && ctrl) {
         PhraseProgramSteps::instance().clear();
         dropPendingTrigger();
+    } else if (!hit.pPhrase) {
         return;
-    }
-    if (hit.pPhrase) {
+    } else if (shift) {
         PhraseProgramSteps::instance().removeOneAt(hit.pPhrase.get());
+    } else if (!ctrl) {
+        emit phraseChosen(hit.group, hit.pPhrase);
     }
 }
 
@@ -1086,6 +1094,64 @@ void WPhraseTimeline::paintEvent(QPaintEvent* pEvent) {
                 painter.setFont(font);
             }
         }
+
+        // What the recommendations refer to: a white frame, dashed for the
+        // selected candidate, solid for one that has been loaded.
+        const TrackId trackId = deckState.pTrack ? deckState.pTrack->getId() : TrackId();
+        const auto drawMark = [&](auto&& isMarked, const QColor& color, Qt::PenStyle style) {
+            // One frame around all phrases of the part, from the first start
+            // to the last end.
+            qreal left = 0.0;
+            qreal right = 0.0;
+            bool found = false;
+            for (const auto& pPhrase : deckState.deck.phrases) {
+                const mixxx::audio::FramePos start = pPhrase->getStartPosition();
+                const mixxx::audio::FramePos end = pPhrase->getEndPosition();
+                if (!isMarked(*pPhrase)) {
+                    continue;
+                }
+                const qreal x1 = layout.xOfSecond(deckState.deck.secondsUntil(start));
+                const qreal x2 = layout.xOfSecond(deckState.deck.secondsUntil(end));
+                left = found ? std::min(left, x1) : x1;
+                right = found ? std::max(right, x2) : x2;
+                found = true;
+            }
+            if (!found) {
+                return;
+            }
+            const QRectF frame = QRectF(left, y, std::max<qreal>(right - left, 4.0), rowHeight)
+                                         .adjusted(1.0, 1.0, -1.0, -1.0);
+            painter.setBrush(Qt::NoBrush);
+            // Dark below, so it stands out on light and on dimmed blocks.
+            painter.setPen(QPen(QColor(0, 0, 0, 160), 4.0));
+            painter.drawRect(frame);
+            QPen pen(color, 2.0, style);
+            pen.setCapStyle(Qt::FlatCap);
+            painter.setPen(pen);
+            painter.drawRect(frame);
+        };
+        const auto loadedMark = PhraseMatchMarks::loaded(trackId);
+        const auto selectedMark = PhraseMatchMarks::selected(trackId);
+        const auto coveredBy = [](const PhraseMatchMarks::Mark& mark) {
+            return [&mark](const Phrase& phrase) {
+                return mark.covers(phrase.getStartPosition().value(),
+                        phrase.getEndPosition().value());
+            };
+        };
+        if (loadedMark) {
+            drawMark(coveredBy(*loadedMark), Qt::white, Qt::SolidLine);
+        }
+        if (selectedMark &&
+                (!loadedMark || loadedMark->startFrame != selectedMark->startFrame)) {
+            drawMark(coveredBy(*selectedMark), Qt::white, Qt::DashLine);
+        }
+        // On top: it is always also the one that is selected.
+        drawMark(
+                [&](const Phrase& phrase) {
+                    return PhraseMatchMarks::isChosen(deckState.group, &phrase);
+                },
+                QColor::fromRgb(kChosenColor),
+                Qt::SolidLine);
 
         // The number of the deck, in front of the plot.
         painter.setClipping(false);
