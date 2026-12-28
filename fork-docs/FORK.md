@@ -77,7 +77,7 @@ Offen: QML-Waveform-Pfad (Abschnitt 9 unten) und Rebase auf 2.6.0 stable.
 | `src/preferences/dialog/dlgpreferences.cpp` | ETA-Notes-Seite als letzte Pref-Seite (nach „Modplug Decoder") |
 | `res/mixxx.qrc` | Icon registriert (Pref-Icons kommen aus Qt-Resources, nicht Dateisystem) |
 | `CMakeLists.txt` | neue `.cpp`s im `mixxx-lib`-Block; **WSL-Guard** deaktiviert (dev-only, s.u.) |
-| `.github/workflows/build.yml` | `StemControlTest` auf beiden Windows-Matrix-Einträgen ausgeschlossen (Runner-Artefakt: ALAC-Stem-Load-Timeout → SegFault; ARM64 bestand identischen Code). **Auch lokal flaky**, siehe Abschnitt 6 |
+| `.github/workflows/build.yml` | `StemControlTest` auf beiden Windows-Matrix-Einträgen ausgeschlossen (ALAC-Stem-Load-Timeout → SegFault). Ursache seit 2026-12-28 behoben, siehe Abschnitt 6; der Ausschluss könnte also weg, auf Windows aber noch nicht geprüft |
 | `src/widget/wlibrarysidebar.cpp` | ctor: `setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff)` — bricht eine Endlos-Relayout-Schleife (Standalone-Fix, s.u.) |
 
 ### Standalone-Fixes (nicht Teil des ETA-Notes-Features)
@@ -96,6 +96,7 @@ Rebase erneut anwenden (trivialer Cherry-Pick).
 | Keylock-Worker ohne RT-Prio | `src/engine/bufferscalers/rubberbandtask.cpp`, `rubberbandworkerpool.{h,cpp}` | Pool-Threads heißen `RBWorker` und heben sich beim ersten Task auf SCHED_FIFO 78 (unter dem Audio-Callback, geclampt auf `RLIMIT_RTPRIO`) | `QThread::HighPriority` ist auf Linux unter SCHED_OTHER wirkungslos → der RT-Callback wartet in `RubberBandWrapper::process()` an der Semaphore auf verdrängbare Worker = Prioritätsinversion = sporadische Skips, v. a. bei Stems + Keylock (R3 läuft bei Keylock **immer**, auch bei 0.00 %). Engine-Thread (Inline-Tasks) wird per objectName-Guard nicht angefasst. Live-Diagnose 2026-07-26 auf dem G9: Mixxx-Node `ERR=3`, genau ein Pool-Worker als `TS` neben `data-loop.0` `FF 83`. |
 | Stretcher-Priming im Callback | `src/engine/bufferscalers/enginebufferscale.h`, `enginebufferscalerubberband.{h,cpp}`, `src/engine/enginebuffer.cpp` | `clearAsync()`: beim Deck-Stopp läuft Reset+Start-Padding des R3-Stretchers (~10 ms bei Stems) auf einem `QThreadPool::globalInstance()`-Worker statt im RT-Callback; Zustandsmaschine `Primed/InFlight` + Semaphore, jeder andere Stretcher-Zugriff synchronisiert via `ensurePrimed()` | Jeder Stopp riss die Callback-Frist (gemessen: `RubberBand::process` bis 11 ms allein fürs Pad); der nächste Start findet den Stretcher fertig vorgewärmt. In-Play-Pfade (Seeks, Richtungswechsel, Scaler-Switch) bleiben synchron und bit-identisch. Achtung Reihenfolge im Stop-Callback: `clearAsync()` erst NACH `setScaleParameters()` (sonst blockiert dessen `ensurePrimed()` sofort auf dem frisch gestarteten Worker). |
 | Stem-Renderer rundet NaN | `src/waveform/renderers/allshader/waveformrendererstem.cpp` | `preprocessInner()` bricht ab, wenn `visualIncrementPerPixel == 0` ist (derselbe Guard wie in `waveformrendererrgb.cpp`) | Beim Paint, den ein Resize vor dem ersten Positions-Update auslöst, ist der sichtbare Bereich leer; `qRound(0/0)` bekommt NaN. Im Debug-Build ist das mit Qt 6.10 ein fataler Assert (`qnumeric.h`, `qCheckedFPConversionToInteger`) — reproduzierbar, wenn Mixxx mit einem Stem-Track als Argument startet. Im Release-Build undefiniertes Verhalten ohne sichtbare Folge. Gefunden 2026-12-08 per Coredump. |
+| Beenden während des Ladens | `src/engine/enginebuffer.cpp` | `~EngineBuffer()` löscht den `CachingReader` (und beendet damit dessen Thread) **vor** den Controls | Der Thread ruft nach dem Laden direkt `EngineBuffer::slotTrackLoaded()` auf, das alle Controls anspricht. Mixxx stürzte beim Beenden ab, wenn gerade ein Deck lud. **Aus Upstream vorgezogen** (`70d11024cd`, 2026-08-17, nach unserer Basis): entfällt beim nächsten Rebase von selbst. Gefunden 2026-12-28 über den Absturz von `StemControlTest`; `EngineBufferTeardownTest.DestroyWhileLoadingTrack` stellt es nach (vorher 20 von 20 Läufen SEGFAULT). |
 
 ### Engine: Parallele Deck-Verarbeitung („Patch B", 2026-07-26)
 
@@ -116,6 +117,12 @@ jedem Sprung) → unter Budget.
 - **Automatisch seriell** bei aktivem Sync-Lock (`syncDeckExists()`-Guard —
   Sync-Code ist nicht nebenläufigkeitsfest; Verarbeitungsreihenfolge
   Leader-zuerst muss dort gelten) und bei nur einem aktiven Kanal.
+- **Sync-Anforderungen (2026-12-28):** Seriell läuft auch der Callback, in dem
+  eine Sync-Anforderung in der Schlange steht (`isSyncRequestQueued()`). Vorher
+  galt für ihn noch „kein Sync-Deck, also parallel", und zwei Deck-Threads
+  wählten gleichzeitig den Leader und stellten einander die Tempi. Trifft eine
+  Anforderung erst nach dieser Prüfung ein, bleibt sie bis zum nächsten
+  Callback liegen (`setSyncRequestsDeferred()`).
 - Bekannte Restfälle: Sync drücken ⇒ seriell ⇒ alte Lastsummen (gewollt);
   Cue-Spamming kann vereinzelt grenzwertig sein (Kandidat „A3":
   vorgewärmter Tausch-Stretcher); Stem-Laden auf ein Deck kann einen Burst
@@ -1272,39 +1279,27 @@ ninja -j6 mixxx-test && ./mixxx-test    # -j6: volle Parallelität → OOM
 - Headless-Tests: `QT_QPA_PLATFORM=offscreen ./mixxx-test --gtest_filter=…`,
   komplett: `QT_QPA_PLATFORM=offscreen ctest --output-on-failure` (~20 min,
   1232 Tests).
-- **Flaky, nicht erschrecken:** `StemControlTest/StemControlFixture.StemCount/"ALAC_24bit"`
-  fällt im vollen sequentiellen Durchlauf auch lokal gelegentlich durch (gemessen
-  2026-09-06 auf dem G9: 1231/1232). Es ist ein **Lade-Timeout**, kein
-  Stem-Fehler — der erste Timeout trifft `sine-30.wav`, eine gewöhnliche
-  WAV-Datei im Fixture-Aufbau, der Test misst danach 0 statt 4 Stems. Isoliert
-  (`ctest -R 'StemControlTest.*ALAC_24bit'`) besteht er zuverlässig. Vor dem
-  Verdächtigen eigener Änderungen also erst isoliert nachfahren.
-  Unter `ctest -j6` stürzen dieselben Stem-Tests außerdem gelegentlich mit
-  **SEGFAULT** ab (`StemCount`/`StemColor`, AAC und ALAC, ein bis drei pro
-  Lauf). Gegengeprüft am 2026-12-13: Der unveränderte Build vom 2026-12-10
-  in `mixxx-src` zeigt es in 3 von 6 Läufen von `ctest -j6 -R StemControlTest`
-  genauso, nacheinander (`./mixxx-test --gtest_filter='StemControlTest*'`)
-  laufen sie fünfmal von fünf durch. Ursache nicht untersucht.
-- **Ebenfalls flaky, und zwar durch den Fork:**
-  `EngineSyncTest.ImplicitLeaderToInternalClock` fällt lokal in grob einem
-  Drittel der Läufe durch (gemessen 2026-12-10 auf dem G9, auch einzeln und
-  ohne Last: 6 von 16 im Stand `ce8d1b64a6`). Erwartet wird Deck 2 mit 125 BPM
-  als Leader, heraus kommt 100. Ursache ist die parallele Deck-Verarbeitung
-  (Abschnitt 3, „Patch B"): Der Test startet zwei Decks im selben Callback und
-  schaltet erst danach Sync ein; in diesem einen Callback gibt es noch kein
-  Sync-Deck, die beiden Decks werden also parallel verarbeitet und melden
-  sich in zufälliger Reihenfolge bei `EngineSync` als spielend. Mit seriell
-  erzwungener Verarbeitung: 0 von 16. Im Betrieb heißt das: Starten zwei
-  Decks im selben Audiopuffer, ist nicht festgelegt, welches bei einem
-  späteren Sync als „zuerst gespielt" gilt. Nicht behoben.
+- **Keine bekannten Wackeltests mehr (seit 2026-12-28).** Fällt ein Test durch,
+  ist das ernst zu nehmen. Bis dahin gab es drei, die Ursachen:
+  - `StemControlTest` `StemCount`/`StemColor` (Lade-Timeout, danach SEGFAULT;
+    40 Läufe: 25 Abstürze, 7 Fehlschläge). Zwei Fehler übereinander. Im Test:
+    `QCoreApplication::processEvents(…, maxtime)` wartet nicht auf Ereignisse,
+    die „10 s" Wartezeit waren gemessen 7 ms (jetzt `QTest::qWaitFor`;
+    Upstream hat es in `12c4fb7af5` umfassender gelöst, beim Rebase deren
+    Fassung nehmen). In Mixxx selbst: Beim Beenden wurden die Controls eines
+    Decks gelöscht, bevor dessen Lade-Thread gestoppt war, siehe Abschnitt 3
+    „Beenden während des Ladens".
+  - `EngineSyncTest.ImplicitLeaderToInternalClock` (etwa jeder zweite bis
+    dritte Lauf) durch die parallele Deck-Verarbeitung, siehe Abschnitt 3
+    „Patch B", Sync-Anforderungen.
+  - `SoundSourceProxyTest.openEmptyFile` (immer, Exit 130): Der Test legte seine
+    Dateien mit relativem Pfad an, Tracks brauchen einen absoluten. Aus
+    Upstream vorgezogen (`95ec577cbb`).
 - **Komplettlauf nur über `ctest`, nicht als ein `./mixxx-test`-Prozess**
-  (gemessen 2026-09-18, Debug-Build). Als Einzelprozess bricht der Lauf bei
-  `SoundSourceProxyTest.openEmptyFile` ab: Ein `DEBUG_ASSERT` in
-  `util/fileinfo.h` beendet den Prozess mit Exit 130, alle Tests danach fehlen
-  dann. Außerdem scheitern dort die vier
+  (gemessen 2026-09-18, Debug-Build). Als Einzelprozess scheitern die vier
   `ControllerScriptEngineLegacyTimerTest.beginTimer_singleShotTimer*`, die
-  einzeln bestehen. Beides ist Upstream-Verhalten und hat nichts mit dem Fork
-  zu tun. `ctest` startet jeden Test in einem eigenen Prozess und umgeht das.
+  einzeln bestehen. Das ist Upstream-Verhalten und hat nichts mit dem Fork zu
+  tun. `ctest` startet jeden Test in einem eigenen Prozess und umgeht das.
   **Exit 130 heißt immer: ein `DEBUG_ASSERT` hat angeschlagen** (er beendet
   den Prozess per SIGINT), nicht „jemand hat abgebrochen". Die Shell, die
   `./mixxx-test` gestartet hat, bricht dabei den Rest ihrer Befehlskette mit
