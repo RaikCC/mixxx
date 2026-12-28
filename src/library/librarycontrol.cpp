@@ -6,6 +6,7 @@
 #include <QModelIndex>
 #include <QWindow>
 #include <QtDebug>
+#include <array>
 
 #include "control/controlencoder.h"
 #include "control/controlobject.h"
@@ -888,14 +889,77 @@ void LibraryControl::slotMoveFocusBackward(double v) {
     }
 }
 
+// static
+int LibraryControl::focusSteps(double value) {
+    return value >= 127.0 ? 1 : static_cast<int>(value);
+}
+
+bool LibraryControl::moveFocusInLibrary(int steps) {
+    const auto* pFocusWidget = QApplication::focusWidget();
+    if (!pFocusWidget || !m_pLibraryWidget) {
+        return false;
+    }
+
+    // Always in this order. The focus chain of Qt depends on the order in which
+    // the views were created and shown, and it stops at their buttons and links.
+    struct Section {
+        FocusWidget id;
+        const QWidget* pWidget;
+    };
+    const std::array<Section, 4> sections{{
+            {FocusWidget::Searchbar, m_pSearchbox},
+            {FocusWidget::Sidebar, m_pSidebarWidget},
+            {FocusWidget::TracksTable, m_pLibraryWidget},
+            {FocusWidget::Recommendations, m_pRecommendationPanel},
+    }};
+    const int count = static_cast<int>(sections.size());
+
+    int current = -1;
+    for (int i = 0; i < count; ++i) {
+        const QWidget* pWidget = sections[i].pWidget;
+        if (pWidget && (pWidget == pFocusWidget || pWidget->isAncestorOf(pFocusWidget))) {
+            current = i;
+            break;
+        }
+    }
+    if (current < 0) {
+        return false;
+    }
+
+    const int direction = steps < 0 ? -1 : 1;
+    int next = current;
+    for (int step = 0; step < std::abs(steps); ++step) {
+        do {
+            next = (next + direction + count) % count;
+            // Not every view can be searched, the search bar is disabled then.
+            // Ends at the latest at the current section.
+        } while (next != current &&
+                !(sections[next].pWidget && sections[next].pWidget->isVisible() &&
+                        sections[next].pWidget->isEnabled()));
+    }
+    if (next != current) {
+        setLibraryFocus(sections[next].id);
+    }
+    return true;
+}
+
 void LibraryControl::slotMoveFocus(double v) {
+    const int steps = focusSteps(v);
+    const FocusWidget focused = getFocusedWidget();
+    if (steps != 0 && focused != FocusWidget::Dialog &&
+            focused != FocusWidget::ContextMenu &&
+            focused != FocusWidget::SearchRelatedMenu &&
+            moveFocusInLibrary(steps)) {
+        return;
+    }
+
     // Don't use Key_Tab + ShiftModifier for moving focus backwards!
     // This would indeed move the focus, though it has a significant side-effect
     // compared to pressing Shift + Tab on a real keyboard:
     // Shift would remain 'pressed' in the previously focused widget until it
     // receives any keyEvent with Qt::NoModifier.
-    const auto key = (v > 0) ? Qt::Key_Tab : Qt::Key_Backtab;
-    const auto times = static_cast<unsigned short>(std::abs(v));
+    const auto key = (steps > 0) ? Qt::Key_Tab : Qt::Key_Backtab;
+    const auto times = static_cast<unsigned short>(std::abs(steps));
     emitKeyEvent(QKeyEvent{
             QEvent::KeyPress, key, Qt::NoModifier, QString(), false, times});
 }

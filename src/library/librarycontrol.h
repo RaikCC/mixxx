@@ -136,8 +136,17 @@ class LibraryControl : public QObject {
     void slotIncrementFontSize(double v);
     void slotDecrementFontSize(double v);
 
+  public:
+    /// How many steps a value of [Library],MoveFocus means. An encoder sends
+    /// small numbers, but a button mapped to it directly sends the MIDI value
+    /// 127 when it is pressed: that is one step, not 127.
+    static int focusSteps(double value);
+
   private:
     bool loadsFromRecommendations() const;
+    /// Search bar, sidebar, track table, recommendations, and around again.
+    /// Returns false if none of them has the focus.
+    bool moveFocusInLibrary(int steps);
 
     Library* m_pLibrary;
 
