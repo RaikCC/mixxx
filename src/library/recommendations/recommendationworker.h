@@ -129,7 +129,7 @@ class RecommendationWorker : public QObject {
     void saveThumbs(const QString& path, const QByteArray& json);
 
   signals:
-    void atlasLoaded(PhraseAtlas::Status status, const QHash<PhraseKey, int>& index);
+    void atlasLoaded(PhraseAtlas::Status status, const PhraseIndex& index);
     void atlasOutdated();
     void finished(const Recommendations& recommendations);
     void pairsFinished(const PhrasePairs& pairs);

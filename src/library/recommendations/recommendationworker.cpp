@@ -150,10 +150,8 @@ bool RecommendationWorker::updateTable(const QHash<int, LibraryTrack>& tracks) {
                                  const QList<PhraseBlock>& blocks) {
         for (const PhraseBlock& block : blocks) {
             for (const PhraseSpan& phrase : block.phrases) {
-                const int id = m_atlas.index().value(PhraseKey::fromFrames(trackId,
-                                                             phrase.startFrame,
-                                                             phrase.endFrame),
-                        -1);
+                const int id = m_atlas.index().find(
+                        trackId, phrase.startFrame, phrase.endFrame);
                 if (id >= 0) {
                     pEntries->append({id, trackId});
                 }
@@ -259,10 +257,8 @@ void RecommendationWorker::process(const RecommendationRequest& request) {
                     buildSingleBlock(sourceTrack->phrases, *request.chosenStart);
             if (chosen) {
                 sources.blocks.append(*chosen);
-                const int id = m_atlas.index().value(PhraseKey::fromFrames(request.trackId,
-                                                             chosen->startFrame(),
-                                                             chosen->endFrame()),
-                        -1);
+                const int id = m_atlas.index().find(
+                        request.trackId, chosen->startFrame(), chosen->endFrame());
                 if (id >= 0 && !m_tableSources.contains(id) && !m_tableIntros.isEmpty()) {
                     const std::vector<PairSimilarity> similarities =
                             m_atlas.compare({id}, m_tableIntros, m_cancel);
@@ -289,8 +285,8 @@ void RecommendationWorker::process(const RecommendationRequest& request) {
             group.hasVectors = std::any_of(block.phrases.cbegin(),
                     block.phrases.cend(),
                     [&](const PhraseSpan& phrase) {
-                        return m_atlas.index().contains(PhraseKey::fromFrames(
-                                request.trackId, phrase.startFrame, phrase.endFrame));
+                        return m_atlas.index().contains(
+                                request.trackId, phrase.startFrame, phrase.endFrame);
                     });
             for (const LibraryTrack& track : std::as_const(tracks)) {
                 if (track.info.trackId == request.trackId) {

@@ -77,7 +77,7 @@ class PhraseAtlas {
     }
 
     /// The phrases with vectors of both models.
-    const QHash<PhraseKey, int>& index() const {
+    const PhraseIndex& index() const {
         return m_index;
     }
 
@@ -123,7 +123,7 @@ class PhraseAtlas {
     QDateTime m_modified;
     qint64 m_size{-1};
     Status m_status{Status::NotLoaded};
-    QHash<PhraseKey, int> m_index;
+    PhraseIndex m_index;
     QHash<int, PhraseSound> m_sounds;
     ModelData m_models[kNumModels];
 };
@@ -188,7 +188,7 @@ struct BlockMatch {
 /// best pair counts, both shown values are of that pair. Nothing if no pair
 /// has vectors.
 std::optional<BlockMatch> matchBlocks(const SimilarityTable& table,
-        const QHash<PhraseKey, int>& index,
+        const PhraseIndex& index,
         int sourceTrackId,
         const PhraseBlock& source,
         int introTrackId,

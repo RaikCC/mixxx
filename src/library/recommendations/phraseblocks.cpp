@@ -128,11 +128,39 @@ QList<PhraseBlock> buildTargetBlocks(const QList<PhraseSpan>& phrases, double fr
 }
 
 // static
-PhraseKey PhraseKey::fromFrames(int trackId, double startFrame, double endFrame) {
-    // nearbyint() rounds halves to even, as Python does.
-    return PhraseKey{trackId,
-            static_cast<qint64>(std::nearbyint(startFrame)),
-            static_cast<qint64>(std::nearbyint(endFrame))};
+void PhraseIndex::insert(int trackId, qint64 startFrame, qint64 endFrame, int phraseId) {
+    m_tracks[trackId].append(Entry{startFrame, endFrame, phraseId});
+    ++m_size;
+}
+
+int PhraseIndex::find(int trackId, double startFrame, double endFrame) const {
+    const auto track = m_tracks.constFind(trackId);
+    if (track == m_tracks.constEnd()) {
+        return -1;
+    }
+    // The atlas stores whole frames, rounded like Python's round(): nearbyint()
+    // rounds halves to even, too.
+    const auto start = static_cast<qint64>(std::nearbyint(startFrame));
+    const auto end = static_cast<qint64>(std::nearbyint(endFrame));
+    int phraseId = -1;
+    qint64 closest = 0;
+    for (const Entry& entry : *track) {
+        const qint64 startOff = std::abs(entry.startFrame - start);
+        const qint64 endOff = std::abs(entry.endFrame - end);
+        if (startOff > kToleranceFrames || endOff > kToleranceFrames) {
+            continue;
+        }
+        if (phraseId < 0 || startOff + endOff < closest) {
+            phraseId = entry.phraseId;
+            closest = startOff + endOff;
+        }
+    }
+    return phraseId;
+}
+
+void PhraseIndex::clear() {
+    m_tracks.clear();
+    m_size = 0;
 }
 
 std::optional<double> tempoDeviationPercent(double candidateBpm, double sourceBpm) {

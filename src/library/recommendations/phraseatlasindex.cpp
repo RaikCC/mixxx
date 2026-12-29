@@ -5,10 +5,10 @@
 namespace PhraseAtlasIndex {
 
 namespace {
-std::optional<QHash<mixxx::recommendations::PhraseKey, int>> s_index;
+std::optional<mixxx::recommendations::PhraseIndex> s_index;
 } // anonymous namespace
 
-void set(const QHash<mixxx::recommendations::PhraseKey, int>& index) {
+void set(const mixxx::recommendations::PhraseIndex& index) {
     s_index = index;
 }
 
@@ -20,10 +20,9 @@ bool isMissing(TrackId trackId, const Phrase& phrase) {
     if (!s_index || !trackId.isValid()) {
         return false;
     }
-    return !s_index->contains(mixxx::recommendations::PhraseKey::fromFrames(
-            trackId.toVariant().toInt(),
+    return !s_index->contains(trackId.toVariant().toInt(),
             phrase.getStartPosition().value(),
-            phrase.getEndPosition().value()));
+            phrase.getEndPosition().value());
 }
 
 } // namespace PhraseAtlasIndex

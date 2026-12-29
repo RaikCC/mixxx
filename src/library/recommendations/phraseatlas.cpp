@@ -220,9 +220,9 @@ PhraseAtlas::Status PhraseAtlas::readIndex(const std::atomic<bool>& cancel) {
     while (query.next()) {
         const int id = query.value(0).toInt();
         if (usable[0].contains(id) && usable[1].contains(id)) {
-            m_index.insert(PhraseKey{query.value(1).toInt(),
-                                   query.value(2).toLongLong(),
-                                   query.value(3).toLongLong()},
+            m_index.insert(query.value(1).toInt(),
+                    query.value(2).toLongLong(),
+                    query.value(3).toLongLong(),
                     id);
         }
     }
@@ -496,25 +496,23 @@ std::optional<PairSimilarity> SimilarityTable::rank(
 }
 
 std::optional<BlockMatch> matchBlocks(const SimilarityTable& table,
-        const QHash<PhraseKey, int>& index,
+        const PhraseIndex& index,
         int sourceTrackId,
         const PhraseBlock& source,
         int introTrackId,
         const PhraseBlock& intro) {
     std::optional<BlockMatch> best;
     for (int s = 0; s < source.phrases.size(); ++s) {
-        const int sourceId = index.value(PhraseKey::fromFrames(sourceTrackId,
-                                                 source.phrases[s].startFrame,
-                                                 source.phrases[s].endFrame),
-                -1);
+        const int sourceId = index.find(sourceTrackId,
+                source.phrases[s].startFrame,
+                source.phrases[s].endFrame);
         if (sourceId < 0) {
             continue;
         }
         for (int i = 0; i < intro.phrases.size(); ++i) {
-            const int introId = index.value(PhraseKey::fromFrames(introTrackId,
-                                                    intro.phrases[i].startFrame,
-                                                    intro.phrases[i].endFrame),
-                    -1);
+            const int introId = index.find(introTrackId,
+                    intro.phrases[i].startFrame,
+                    intro.phrases[i].endFrame);
             if (introId < 0) {
                 continue;
             }

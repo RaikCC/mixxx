@@ -106,10 +106,44 @@ TEST(PhraseBlocksTest, TargetIsEveryIntroOrTheFirstGroove) {
     EXPECT_TRUE(buildTargetBlocks({span(PhraseType::Drop, 0, 32)}, kBeat).isEmpty());
 }
 
-TEST(PhraseKeyTest, RoundsLikePython) {
-    EXPECT_EQ(2, PhraseKey::fromFrames(1, 2.5, 4.0).startFrame);
-    EXPECT_EQ(4, PhraseKey::fromFrames(1, 3.5, 4.0).startFrame);
-    EXPECT_EQ(-2, PhraseKey::fromFrames(1, -1.6, 4.0).startFrame);
+TEST(PhraseIndexTest, FindsThePhraseWithinAMillisecond) {
+    PhraseIndex index;
+    index.insert(1, 100000, 200000, 7);
+    index.insert(1, 200000, 300000, 8);
+    index.insert(2, 100000, 200000, 9);
+    EXPECT_EQ(3, index.size());
+    EXPECT_EQ(7, index.find(1, 100000.0, 200000.0));
+    EXPECT_EQ(9, index.find(2, 100000.0, 200000.0));
+    EXPECT_EQ(-1, index.find(3, 100000.0, 200000.0));
+
+    // One step of the beatgrid and back is a frame off, on either side.
+    EXPECT_EQ(7, index.find(1, 99999.0, 199999.0));
+    EXPECT_EQ(7, index.find(1, 100044.4, 199956.0));
+    EXPECT_EQ(-1, index.find(1, 100045.0, 200000.0));
+    EXPECT_EQ(-1, index.find(1, 100000.0, 199955.0));
+    // A single step is a change: 5 ms, 220.5 frames at 44.1 kHz.
+    EXPECT_EQ(-1, index.find(1, 99779.0, 199779.0));
+
+    index.clear();
+    EXPECT_EQ(0, index.size());
+    EXPECT_FALSE(index.contains(1, 100000.0, 200000.0));
+}
+
+TEST(PhraseIndexTest, TheClosestPhraseCounts) {
+    PhraseIndex index;
+    index.insert(1, 100000, 200000, 7);
+    index.insert(1, 100030, 200030, 8);
+    EXPECT_EQ(7, index.find(1, 100010.0, 200010.0));
+    EXPECT_EQ(8, index.find(1, 100020.0, 200020.0));
+}
+
+TEST(PhraseIndexTest, RoundsLikePython) {
+    PhraseIndex index;
+    index.insert(1, 0, 1000, 7);
+    // Halves to even: 44.5 is 44, 45.5 would be 46.
+    EXPECT_EQ(7, index.find(1, 44.5, 1000.0));
+    EXPECT_EQ(-1, index.find(1, 45.5, 1000.0));
+    EXPECT_EQ(7, index.find(1, -44.4, 1000.0));
 }
 
 TEST(LibraryFocusTest, ButtonIsOneStep) {
@@ -281,13 +315,15 @@ TEST_F(PhraseAtlasTest, OnlyPhrasesWithBothVectorsCount) {
     PhraseAtlas atlas;
     ASSERT_EQ(PhraseAtlas::Status::Ok, atlas.load(m_path, m_cancel));
     EXPECT_EQ(1, atlas.index().size());
-    EXPECT_EQ(1, atlas.index().value(PhraseKey{7, 0, 1000}));
+    EXPECT_EQ(1, atlas.index().find(7, 0.0, 1000.0));
 
     PhraseAtlasIndex::set(atlas.index());
     const TrackId trackId(QVariant(7));
     const Phrase known(PhraseType::Intro, audio::FramePos(0), audio::FramePos(1000));
-    const Phrase moved(PhraseType::Intro, audio::FramePos(10), audio::FramePos(1010));
+    const Phrase moved(PhraseType::Intro, audio::FramePos(220), audio::FramePos(1220));
+    const Phrase movedBack(PhraseType::Intro, audio::FramePos(-1), audio::FramePos(999));
     EXPECT_FALSE(PhraseAtlasIndex::isMissing(trackId, known));
+    EXPECT_FALSE(PhraseAtlasIndex::isMissing(trackId, movedBack));
     EXPECT_TRUE(PhraseAtlasIndex::isMissing(trackId, moved));
     EXPECT_FALSE(PhraseAtlasIndex::isMissing(TrackId(), moved));
     PhraseAtlasIndex::reset();
@@ -328,8 +364,9 @@ TEST_F(PhraseAtlasTest, BestPairOfTwoBlocksCounts) {
     ASSERT_TRUE(match3);
     EXPECT_LT(match3->score(), match2->score());
 
-    // A block that is not in the atlas has no match.
-    const PhraseBlock unknown{PhraseType::Intro, 1, {{PhraseType::Intro, 5, 1005}}};
+    // A block that is not in the atlas has no match. One step of the beatgrid
+    // away is not in there, a millisecond would be (PhraseIndex).
+    const PhraseBlock unknown{PhraseType::Intro, 1, {{PhraseType::Intro, 220, 1220}}};
     EXPECT_FALSE(matchBlocks(table, atlas.index(), 1, outro, 3, unknown));
 }
 

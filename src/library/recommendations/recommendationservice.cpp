@@ -107,7 +107,7 @@ RecommendationService::RecommendationService(Library* pLibrary,
     connect(pWorker,
             &RecommendationWorker::atlasLoaded,
             this,
-            [](PhraseAtlas::Status status, const QHash<PhraseKey, int>& index) {
+            [](PhraseAtlas::Status status, const PhraseIndex& index) {
                 if (status == PhraseAtlas::Status::Ok) {
                     PhraseAtlasIndex::set(index);
                 } else {

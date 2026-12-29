@@ -106,8 +106,8 @@ QList<AnalyzedPhrase> analyzePhrases(int trackId,
         analyzed.block.type = phrase.type;
         analyzed.block.firstNumber = ++numbers[static_cast<int>(phrase.type)];
         analyzed.block.phrases.append(phrase);
-        analyzed.atlasId = atlas.index().value(
-                PhraseKey::fromFrames(trackId, phrase.startFrame, phrase.endFrame), -1);
+        analyzed.atlasId = atlas.index().find(
+                trackId, phrase.startFrame, phrase.endFrame);
         const auto sound = atlas.sounds().constFind(analyzed.atlasId);
         const PhraseSound* pSound =
                 sound == atlas.sounds().constEnd() ? nullptr : &sound.value();

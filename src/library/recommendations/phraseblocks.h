@@ -68,24 +68,45 @@ SourceBlocks buildSourceBlocks(const QList<PhraseSpan>& phrases, double framesPe
 /// first groove block. The type of the blocks tells which.
 QList<PhraseBlock> buildTargetBlocks(const QList<PhraseSpan>& phrases, double framesPerBeat);
 
-/// The identity of a phrase in the atlas. The atlas stores whole frames,
-/// rounded like Python's round().
-struct PhraseKey {
-    int trackId{-1};
-    qint64 startFrame{0};
-    qint64 endFrame{0};
+/// Which phrase of the atlas a phrase of a track is: the one with the same
+/// start and end.
+///
+/// "The same" leaves room for a millisecond. Moving a beatgrid rounds down to
+/// whole frames, so moving it one step to the right and back again leaves it,
+/// and all phrases, a frame off. That is nothing one could hear, the sound that
+/// was measured is still the right one. A single step of the beatgrid is 5 ms
+/// and does count as a change.
+class PhraseIndex {
+  public:
+    /// In frames, 1 ms at 44.1 kHz. atlas.py has the same number.
+    static constexpr qint64 kToleranceFrames = 44;
 
-    static PhraseKey fromFrames(int trackId, double startFrame, double endFrame);
+    void insert(int trackId, qint64 startFrame, qint64 endFrame, int phraseId);
 
-    friend bool operator==(const PhraseKey& a, const PhraseKey& b) {
-        return a.trackId == b.trackId && a.startFrame == b.startFrame &&
-                a.endFrame == b.endFrame;
+    /// The id of the phrase in the atlas, or -1. If several are close enough,
+    /// the closest.
+    int find(int trackId, double startFrame, double endFrame) const;
+
+    bool contains(int trackId, double startFrame, double endFrame) const {
+        return find(trackId, startFrame, endFrame) >= 0;
     }
-};
 
-inline size_t qHash(const PhraseKey& key, size_t seed = 0) {
-    return qHashMulti(seed, key.trackId, key.startFrame, key.endFrame);
-}
+    qsizetype size() const {
+        return m_size;
+    }
+
+    void clear();
+
+  private:
+    struct Entry {
+        qint64 startFrame;
+        qint64 endFrame;
+        int phraseId;
+    };
+    /// Per track; a few dozen each.
+    QHash<int, QList<Entry>> m_tracks;
+    qsizetype m_size{0};
+};
 
 /// The tempo of a candidate relative to the source, in percent: +2.0 means the
 /// candidate is 2 % faster. Nothing if one of the two is unknown.
