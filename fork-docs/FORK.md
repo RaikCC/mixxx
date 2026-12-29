@@ -64,8 +64,8 @@ Offen: QML-Waveform-Pfad (Abschnitt 9 unten) und Rebase auf 2.6.0 stable.
 |---|---|
 | `res/schema.xml` | Migration **v40**: Tabelle `track_notes` (`min_compatible="3"`) |
 | `src/database/mixxxdb.cpp` | `kRequiredSchemaVersion` 39 → 40 |
-| `src/track/track.{h,cpp}` | `getNotes()`/`setNotes()`/`notesUpdated()` exakt nach dem Cue-Muster; zusätzlich `adjustReplayGainRatio()` (s. ReplayGain-Abschnitt unten) |
-| `src/widget/wtrackmenu.{h,cpp}` | Feature-Flag `AdjustReplayGain` + Untermenü „Adjust ReplayGain" mit dB-Stufen |
+| `src/track/track.{h,cpp}` | `getNotes()`/`setNotes()`/`notesUpdated()` exakt nach dem Cue-Muster; zusätzlich `setReplayGainOffset()`/`getPlaybackReplayGain()` (s. ReplayGain-Abschnitt unten) |
+| `src/library/basetracktablemodel.cpp`, `basesqltablemodel.cpp`, `basetrackcache.cpp`, `mixxxlibraryfeature.cpp`, `src/widget/wtracktableview.{h,cpp}` | Spalte „ReplayGain" zeigt und bearbeitet die Abweichung nach Gehör (s. ReplayGain-Abschnitt unten) |
 | `src/library/dao/trackdao.{h,cpp}` | ctor nimmt `NotesDAO&`; Load/Save der Notes an beiden Save-Pfaden |
 | `src/library/trackcollection.{h,cpp}` | besitzt `NotesDAO`, `initialize()`, Purge-Hook |
 | `src/library/scanner/libraryscanner.cpp` | **eigene** DAO-Instanzen — eigener `NotesDAO`, inkl. `initialize()` |
@@ -189,37 +189,52 @@ Stem-Decks werden von **einer** RubberBand-Instanz über alle 8 Kanäle gestretc
   wieder her (Default: an). Verify im Log: `coherent stem stretching, one 8
   channel instance` statt `using 2 channel(s) per task`.
 
-### Library: ReplayGain live korrigieren („Adjust ReplayGain", 2026-08-05)
+### Library: Lautheit nach Gehör in der Spalte „ReplayGain" (2026-12-29)
 
-Fork-Feature über ETA Notes hinaus, Branch-Historie `feat/replaygain-live-edit`.
-Rechtsklick auf einen Track in der Bibliothek → Untermenü **„Adjust ReplayGain"**
-mit den Stufen +3/+2/+1/+0.5/−0.5/−1/−2/−3 dB. Korrigiert die Lautheit nach Gehör
-**mitten im Set**, ohne das Deck anzuhalten. Funktioniert auch auf einer
-Mehrfachauswahl und in den Deck-Widget-Menüs.
+Fork-Feature über ETA Notes hinaus, Branch-Historie `feat/replaygain-column`.
+Ersetzt das Untermenü „Adjust ReplayGain" mit festen dB-Stufen (2026-08-05,
+`feat/replaygain-live-edit`), das es nicht mehr gibt.
 
-- **Warum überhaupt nötig:** `Track::setReplayGain()` emittiert
-  `replayGainUpdated`, und `BaseTrackPlayerImpl::slotSetReplayGain()` **verwirft
-  das bei laufendem Deck** (nur `m_replaygainPending` wird gesetzt, eingelöst erst
-  beim Stopp) — bewusst gegen ungewollte Lautstärkesprünge. Für eine
-  Gehör-Korrektur ist genau das der Killer.
-- **Der genutzte Weg:** `Track::adjustReplayGainRatio()` skaliert das Ratio und
-  emittiert `replayGainAdjusted` mit **leerer** `requestingPlayerGroup`. In
-  `slotAdjustReplayGain()` wirkt das sofort auf jedes Deck, und weil kein Deck
-  sich als Auslöser erkennt, kompensiert auch keins die Änderung über sein
-  Pregain. `EnginePregain` blendet über ~1 s weich um (`kFadeSeconds`), es
-  knackst also nicht.
-- **Kein Wert ⇒ kein Nudge.** Ohne vorhandenen ReplayGain gibt es nichts zu
-  skalieren; ein Ersatz-Startpunkt 1.0 würde um den Default-Boost springen. Das
-  Untermenü ist dann ausgegraut, `adjustReplayGainRatio()` zusätzlich no-op.
-- **Persistenz:** `Mode::ApplyAndSave` — sonst hinge die Korrektur bis zum
-  Auswerfen des Tracks nur im RAM. Datei-Tags werden nur angefasst, wenn
-  `SyncTrackMetadataExport` an ist (bei Raik aus, wichtig: sonst würde jede
-  Korrektur eine ~40-MB-Stem-Datei neu durch den Gdrive-Sync schieben).
-- **Falle:** `WTrackMenu::featureIsEnabled()` hat im Modell-Modus ein `switch`
-  über die Flags mit `default: DEBUG_ASSERT(!"unreachable"); return false;`. Ein
-  neues Feature-Flag **braucht dort einen eigenen `case`**, sonst erscheint es in
-  keinem Bibliotheksmenü — und der Debug-Build assertet (die Assertions sind hier
-  scharf, `DEBUG_ASSERTIONS_FATAL=OFF`, also nur Log).
+Die Spalte **ReplayGain** der Trackliste zeigt nicht mehr den gemessenen Wert,
+sondern **Raiks Abweichung davon in dB**: `0.0 dB` = unverändert, also die
+normalisierte Lautheit (bei Tracks mit Phrasen -14 LUFS in der lautesten Phrase).
+Der Boost aus den Einstellungen kommt im Player obendrauf und ändert die Spalte
+nicht. Ein Doppelklick in die Zelle (oder ein Klick, wenn der Track schon ausgewählt
+ist) öffnet ein freies Textfeld. Die Korrektur wirkt **sofort, auch auf laufende Decks**.
+
+- **Eingabe:** `1.5`, `1,5`, `+1,5 dB`, `-0.25`; leer = 0. Gerundet auf 0,01 dB.
+  Mehr als ±12 dB und alles, was keine Zahl ist, wird verworfen und der alte Wert
+  bleibt (`ReplayGain::offsetFromString()`). Die Grenze fängt den Tippfehler
+  „15" statt „1.5" ab, der sonst direkt auf der Anlage landet.
+- **Zwei getrennte Werte:** `library.replaygain` bleibt der gemessene Wert (Faktor),
+  die Abweichung liegt in `library.replaygain_offset` (dB, Migration **v44**,
+  `min_compatible="3"`). Neue Messungen und Normalisierungs-Skripte schreiben nur
+  den ersten und lassen Raiks Handwerte damit in Ruhe. Ältere Builds ignorieren die
+  Spalte: sie spielen den Track in der gemessenen Lautheit und löschen nichts.
+- **Was wo gilt:** `Track::getReplayGain()` = gemessen, `getReplayGainOffset()` =
+  Abweichung, `getPlaybackReplayGain()` = beides zusammen. **Player nehmen immer
+  den letzten**; auch die Signale `replayGainUpdated`/`replayGainAdjusted` tragen ihn.
+- **Warum es im laufenden Deck wirkt:** `replayGainUpdated` verwirft
+  `BaseTrackPlayerImpl::slotSetReplayGain()` bei laufendem Deck bis zum Stopp,
+  bewusst gegen ungewollte Sprünge (z. B. nach einer Analyse).
+  `setReplayGainOffset()` emittiert deshalb `replayGainAdjusted` mit **leerer**
+  `requestingPlayerGroup`: gilt sofort auf jedem Deck, und keins gleicht die Änderung
+  über sein Pregain aus. `EnginePregain` blendet über ~1 s um, es knackst nicht.
+- **„Update ReplayGain from Deck Gain"** (Upstream, Deck-Menü und CO
+  `update_replaygain_from_pregain`) schreibt jetzt in die Abweichung.
+- **Ohne ReplayGain** ist die Zelle leer und nicht bearbeitbar: es gibt nichts, wovon
+  man abweichen könnte. „Clear metadata → ReplayGain" löscht beide Werte.
+- **Persistenz:** `BaseSqlTableModel::setTrackValueForColumn()` speichert sofort,
+  sonst hinge die Korrektur bis zum Auswerfen nur im RAM.
+- **Spaltenname:** Die View `library_cache_view` liefert die Abweichung unter dem
+  alten Namen `replaygain`, weil die gespeicherten Spaltenansichten (Breite,
+  Reihenfolge, sichtbar) am Namen hängen. `BaseTrackCache::getTrackValueForColumn()`
+  muss dasselbe liefern wie die View.
+- **Maus:** `WTrackTableView::edit()` lässt den Klick in dieser Spalte zu, auch wenn
+  „Edit metadata after clicking selected track" aus ist, und
+  `mouseDoubleClickEvent()` öffnet hier das Feld, statt den Track zu laden. F2
+  (Qts Bearbeiten-Taste) gehört bei eingeschalteten Tastenkürzeln `rate_perm_up` und
+  öffnet in **keiner** Spalte ein Feld. Leere Zellen verhalten sich wie jede andere.
 
 ### Waveform/Skin: Downbeat-Indikator (2026-09-06)
 
@@ -1416,7 +1431,8 @@ ninja -j6 mixxx-test && ./mixxx-test    # -j6: volle Parallelität → OOM
 - DB/Settings unter `~/.mixxx/` (`mixxxdb.sqlite`, `mixxx.cfg` mit `[EtaNotes]`).
   Erster Fork-Start migriert eine ältere DB automatisch auf den aktuellen Stand
   (v39 → v40 `track_notes`, v40 → v41 `downbeat_position`,
-  v41 → v42 `track_phrases`, v42 → v43 Referenzen zwischen Tracks).
+  v41 → v42 `track_phrases`, v42 → v43 Referenzen zwischen Tracks,
+  v43 → v44 `library.replaygain_offset`).
 - Headless-Tests: `QT_QPA_PLATFORM=offscreen ./mixxx-test --gtest_filter=…`,
   komplett: `QT_QPA_PLATFORM=offscreen ctest --output-on-failure` (~20 min,
   1232 Tests).
