@@ -11,6 +11,7 @@
 #include "track/sessionplayedtracks.h"
 #include "util/assert.h"
 #include "util/logger.h"
+#include "util/math.h"
 #include "util/time.h"
 
 namespace {
@@ -57,6 +58,16 @@ inline mixxx::Bpm getBeatsPointerBpm(
 
     const auto trackEndPosition = mixxx::audio::FramePos{durationSecs * pBeats->getSampleRate()};
     return pBeats->getBpmInRange(mixxx::audio::kStartFramePos, trackEndPosition);
+}
+
+/// The ReplayGain a player has to apply: the measured value plus the user's
+/// offset. Without a measured value there is nothing the offset could refer to.
+mixxx::ReplayGain playbackReplayGainOf(const mixxx::TrackRecord& record) {
+    mixxx::ReplayGain replayGain = record.getMetadata().getTrackInfo().getReplayGain();
+    if (replayGain.hasRatio()) {
+        replayGain.setRatio(replayGain.getRatio() * db2ratio(record.getReplayGainOffset()));
+    }
+    return replayGain;
 }
 
 constexpr int kMaxBeatsUndoStack = 10;
@@ -241,7 +252,7 @@ void Track::replaceMetadataFromSource(
             emit keyChanged();
         }
         if (oldReplayGain != newReplayGain) {
-            emit replayGainUpdated(newReplayGain);
+            emit replayGainUpdated(getPlaybackReplayGain());
         }
         if (colorModified) {
             DEBUG_ASSERT(newColor);
@@ -298,7 +309,7 @@ mixxx::TrackRecord Track::getRecord(
 bool Track::replaceRecord(
         mixxx::TrackRecord newRecord,
         mixxx::BeatsPointer pOptionalBeats) {
-    const auto newReplayGain = newRecord.getMetadata().getTrackInfo().getReplayGain();
+    const auto newReplayGain = playbackReplayGainOf(newRecord);
     const auto newColor = newRecord.getColor();
     const auto newRating = newRecord.getRating();
 
@@ -308,7 +319,7 @@ bool Track::replaceRecord(
         return false;
     }
 
-    const auto oldReplayGain = m_record.getMetadata().getTrackInfo().getReplayGain();
+    const auto oldReplayGain = playbackReplayGainOf(m_record);
     const auto oldColor = m_record.getColor();
     const auto oldRating = m_record.getRating();
 
@@ -359,36 +370,68 @@ mixxx::ReplayGain Track::getReplayGain() const {
 void Track::setReplayGain(const mixxx::ReplayGain& replayGain) {
     auto locked = lockMutex(&m_qMutex);
     if (compareAndSet(m_record.refMetadata().refTrackInfo().ptrReplayGain(), replayGain)) {
+        const auto playbackReplayGain = playbackReplayGainOf(m_record);
         markDirtyAndUnlock(&locked);
-        emit replayGainUpdated(replayGain);
+        emit replayGainUpdated(playbackReplayGain);
     }
+}
+
+void Track::clearReplayGain() {
+    auto locked = lockMutex(&m_qMutex);
+    bool modified = compareAndSet(
+            m_record.refMetadata().refTrackInfo().ptrReplayGain(),
+            mixxx::ReplayGain());
+    modified |= compareAndSet(m_record.ptrReplayGainOffset(), 0.0);
+    if (modified) {
+        markDirtyAndUnlock(&locked);
+        emit replayGainUpdated(mixxx::ReplayGain());
+    }
+}
+
+double Track::getReplayGainOffset() const {
+    const auto locked = lockMutex(&m_qMutex);
+    return m_record.getReplayGainOffset();
+}
+
+void Track::setReplayGainOffset(double offsetDb) {
+    // An empty player group means no deck requested the change, so every
+    // player applies the new gain instead of cancelling it out with its
+    // own pregain.
+    auto locked = lockMutex(&m_qMutex);
+    setReplayGainOffsetAndUnlock(&locked, offsetDb, QString());
 }
 
 void Track::adjustReplayGainFromPregain(double gain, const QString& requestingPlayerGroup) {
     auto locked = lockMutex(&m_qMutex);
-    mixxx::ReplayGain replayGain = m_record.getMetadata().getTrackInfo().getReplayGain();
-    replayGain.setRatio(gain * replayGain.getRatio());
-    if (compareAndSet(m_record.refMetadata().refTrackInfo().ptrReplayGain(), replayGain)) {
-        markDirtyAndUnlock(&locked);
-        emit replayGainAdjusted(replayGain, requestingPlayerGroup);
+    if (!m_record.getMetadata().getTrackInfo().getReplayGain().hasRatio()) {
+        // Nothing the offset could refer to; the track needs to be analyzed
+        // first.
+        return;
+    }
+    const double offsetDb = m_record.getReplayGainOffset() + ratio2db(gain);
+    setReplayGainOffsetAndUnlock(&locked, offsetDb, requestingPlayerGroup);
+}
+
+void Track::setReplayGainOffsetAndUnlock(
+        QT_RECURSIVE_MUTEX_LOCKER* pLock,
+        double offsetDb,
+        const QString& requestingPlayerGroup) {
+    offsetDb = math_clamp(offsetDb,
+            -mixxx::ReplayGain::kMaxOffsetDb,
+            mixxx::ReplayGain::kMaxOffsetDb);
+    if (!compareAndSet(m_record.ptrReplayGainOffset(), offsetDb)) {
+        return;
+    }
+    const auto playbackReplayGain = playbackReplayGainOf(m_record);
+    markDirtyAndUnlock(pLock);
+    if (playbackReplayGain.hasRatio()) {
+        emit replayGainAdjusted(playbackReplayGain, requestingPlayerGroup);
     }
 }
 
-void Track::adjustReplayGainRatio(double gain) {
-    auto locked = lockMutex(&m_qMutex);
-    mixxx::ReplayGain replayGain = m_record.getMetadata().getTrackInfo().getReplayGain();
-    if (!replayGain.hasRatio()) {
-        // Nothing to scale relative to; the track needs to be analyzed first.
-        return;
-    }
-    replayGain.setRatio(gain * replayGain.getRatio());
-    if (compareAndSet(m_record.refMetadata().refTrackInfo().ptrReplayGain(), replayGain)) {
-        markDirtyAndUnlock(&locked);
-        // An empty player group means no deck requested the change, so every
-        // player applies the new gain instead of cancelling it out with its
-        // own pregain.
-        emit replayGainAdjusted(replayGain, QString());
-    }
+mixxx::ReplayGain Track::getPlaybackReplayGain() const {
+    const auto locked = lockMutex(&m_qMutex);
+    return playbackReplayGainOf(m_record);
 }
 
 mixxx::Bpm Track::getBpmWhileLocked() const {

@@ -175,6 +175,11 @@ class WTrackTableView : public WLibraryTableView {
                           const QItemSelection &deselected) override;
 
     void mousePressEvent(QMouseEvent* pEvent) override;
+    void mouseDoubleClickEvent(QMouseEvent* pEvent) override;
+    using WLibraryTableView::edit;
+    bool edit(const QModelIndex& index, EditTrigger trigger, QEvent* pEvent) override;
+    // A cell of the ReplayGain column that accepts a value
+    bool isEditableReplayGain(const QModelIndex& index) const;
     // Mouse move event, implemented to hide the text and show an icon instead
     // when dragging.
     void mouseMoveEvent(QMouseEvent *pEvent) override;

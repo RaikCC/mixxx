@@ -598,7 +598,7 @@ void EngineBuffer::slotTrackLoaded(TrackPointer pTrack,
     m_dSlipRate = 0;
     m_slipModeState = SlipModeState::Disabled;
 
-    m_pReplayGain->set(pTrack->getReplayGain().getRatio());
+    m_pReplayGain->set(pTrack->getPlaybackReplayGain().getRatio());
 
     m_queuedSeek.setValue(kNoQueuedSeek);
 

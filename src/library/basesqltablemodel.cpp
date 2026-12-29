@@ -736,6 +736,16 @@ bool BaseSqlTableModel::setTrackValueForColumn(
         pTrack->setComment(value.toString());
     } else if (fieldIndex(ColumnCache::COLUMN_LIBRARYTABLE_BPM) == column) {
         pTrack->trySetBpm(static_cast<double>(value.toDouble()));
+    } else if (fieldIndex(ColumnCache::COLUMN_LIBRARYTABLE_REPLAYGAIN) == column) {
+        const auto offsetDb = mixxx::ReplayGain::offsetFromString(value.toString());
+        if (!offsetDb) {
+            // Not a number or implausible, keep the old value
+            return false;
+        }
+        pTrack->setReplayGainOffset(*offsetDb);
+        // Write the new value straight to the database. A correction made
+        // mid-set would otherwise sit in memory until the track is ejected.
+        m_pTrackCollectionManager->saveTrack(pTrack);
     } else if (fieldIndex(ColumnCache::COLUMN_LIBRARYTABLE_PLAYED) == column) {
         // Update both the played flag and the number of times played
         pTrack->updatePlayCounter(value.toBool());

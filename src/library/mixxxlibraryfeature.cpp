@@ -87,6 +87,15 @@ MixxxLibraryFeature::MixxxLibraryFeature(Library* pLibrary,
 
     QStringList qualifiedTableColumns;
     for (const auto& col : columns) {
+        if (col == LIBRARYTABLE_REPLAYGAIN) {
+            // The column shows the user's offset instead of the measured value
+            // and stays empty for tracks without one. It keeps its name
+            // because the saved header states refer to it.
+            qualifiedTableColumns.append(
+                    QStringLiteral("CASE WHEN library.%1 > 0 THEN library.%2 END AS %1")
+                            .arg(LIBRARYTABLE_REPLAYGAIN, LIBRARYTABLE_REPLAYGAIN_OFFSET));
+            continue;
+        }
         qualifiedTableColumns.append(mixxx::trackschema::tableForColumn(col) +
                 QLatin1Char('.') + col);
     }

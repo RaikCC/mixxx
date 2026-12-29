@@ -173,17 +173,27 @@ class Track : public QObject {
     mixxx::audio::FramePos getDownbeatPosition() const;
     void setDownbeatPosition(mixxx::audio::FramePos position);
 
+    // The ReplayGain as measured, i.e. without the offset of the user.
     void setReplayGain(const mixxx::ReplayGain&);
-    // Adjust ReplayGain by multiplying the given gain amount.
-    void adjustReplayGainFromPregain(double gain, const QString& requestingPlayerGroup);
-    // Adjust ReplayGain by multiplying the given gain amount, without any deck
-    // asking for it. In contrast to setReplayGain() this takes effect on every
-    // player holding the track even while it is playing, which is what makes
-    // correcting a level by ear during a set possible.
-    // Does nothing if the track has no ReplayGain value to scale yet.
-    void adjustReplayGainRatio(double gain);
-    // Returns ReplayGain
     mixxx::ReplayGain getReplayGain() const;
+    // Removes both the ReplayGain and the offset. The offset has no meaning
+    // without the measurement it refers to.
+    void clearReplayGain();
+
+    // The user's correction of the loudness by ear in dB, 0 = as measured.
+    // In contrast to setReplayGain() this takes effect on every player holding
+    // the track even while it is playing, which is what makes correcting a
+    // level during a set possible.
+    // Limited to +/- mixxx::ReplayGain::kMaxOffsetDb.
+    void setReplayGainOffset(double offsetDb);
+    double getReplayGainOffset() const;
+    // Fold the given gain amount of a player into the offset.
+    // Does nothing if the track has no ReplayGain yet.
+    void adjustReplayGainFromPregain(double gain, const QString& requestingPlayerGroup);
+
+    // The ReplayGain including the offset, i.e. what players have to apply.
+    // Has no ratio if the track has no ReplayGain yet.
+    mixxx::ReplayGain getPlaybackReplayGain() const;
 
     /// Checks if the internal metadata is in-sync with the
     /// metadata stored in file tags.
@@ -533,6 +543,8 @@ class Track : public QObject {
     void waveformSummaryUpdated();
     void coverArtUpdated();
     void beatsUpdated();
+    // Both ReplayGain signals carry the value including the offset, see
+    // getPlaybackReplayGain().
     void replayGainUpdated(mixxx::ReplayGain replayGain);
     // This signal indicates that ReplayGain is being adjusted, and pregains should be
     // adjusted in the opposite direction to compensate (no audible change).
@@ -587,6 +599,11 @@ class Track : public QObject {
     /// mixxx::PhraseLayout::snapAllToBeats()). Called without the lock held,
     /// before the change of the beats is announced.
     void followBeatsChange();
+
+    void setReplayGainOffsetAndUnlock(
+            QT_RECURSIVE_MUTEX_LOCKER* pLock,
+            double offsetDb,
+            const QString& requestingPlayerGroup);
 
     /// Emits a changed signal for each Q_PROPERTY
     void emitChangedSignalsForAllMetadata();

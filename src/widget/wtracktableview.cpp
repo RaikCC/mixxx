@@ -678,6 +678,40 @@ void WTrackTableView::mousePressEvent(QMouseEvent* pEvent) {
     WLibraryTableView::mousePressEvent(pEvent);
 }
 
+bool WTrackTableView::isEditableReplayGain(const QModelIndex& index) const {
+    const TrackModel* pTrackModel = getTrackModel();
+    return pTrackModel && index.isValid() &&
+            index.column() == pTrackModel->fieldIndex(LIBRARYTABLE_REPLAYGAIN) &&
+            index.flags().testFlag(Qt::ItemIsEditable);
+}
+
+// Clicks into the ReplayGain column open the text field, no matter what the
+// preferences say about editing with the mouse: the edit key of Qt (F2) belongs
+// to the tempo with the default keyboard mapping, and correcting the loudness
+// has to be quick.
+void WTrackTableView::mouseDoubleClickEvent(QMouseEvent* pEvent) {
+    const QModelIndex index = indexAt(pEvent->position().toPoint());
+    if (pEvent->button() == Qt::LeftButton && isEditableReplayGain(index)) {
+        // Instead of loading the track, which would be a nasty surprise for
+        // somebody who is about to enter a value.
+        WLibraryTableView::edit(index);
+        return;
+    }
+    WLibraryTableView::mouseDoubleClickEvent(pEvent);
+}
+
+bool WTrackTableView::edit(
+        const QModelIndex& index, EditTrigger trigger, QEvent* pEvent) {
+    if (trigger != QAbstractItemView::SelectedClicked || !isEditableReplayGain(index)) {
+        return WLibraryTableView::edit(index, trigger, pEvent);
+    }
+    const EditTriggers triggers = editTriggers();
+    setEditTriggers(triggers | QAbstractItemView::SelectedClicked);
+    const bool result = WLibraryTableView::edit(index, trigger, pEvent);
+    setEditTriggers(triggers);
+    return result;
+}
+
 void WTrackTableView::mouseMoveEvent(QMouseEvent* pEvent) {
     // Only use this for drag and drop if the LeftButton is pressed we need to
     // check for this because mousetracking is activated and this function is

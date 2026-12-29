@@ -467,6 +467,7 @@ void TrackDAO::addTracksPrepare() {
             "bpm,"
             "replaygain,"
             "replaygain_peak,"
+            "replaygain_offset,"
             "wavesummaryhex,"
             "timesplayed,"
             "last_played_at,"
@@ -516,6 +517,7 @@ void TrackDAO::addTracksPrepare() {
             ":bpm,"
             ":replaygain,"
             ":replaygain_peak,"
+            ":replaygain_offset,"
             ":wavesummaryhex,"
             ":timesplayed,"
             ":last_played_at,"
@@ -621,6 +623,7 @@ void bindTrackLibraryValues(
     pTrackLibraryQuery->bindValue(":bpm_lock", track.getBpmLocked() ? 1 : 0);
     pTrackLibraryQuery->bindValue(":replaygain", trackInfo.getReplayGain().getRatio());
     pTrackLibraryQuery->bindValue(":replaygain_peak", trackInfo.getReplayGain().getPeak());
+    pTrackLibraryQuery->bindValue(":replaygain_offset", track.getReplayGainOffset());
 
     pTrackLibraryQuery->bindValue(":channels",
             static_cast<uint>(trackMetadata.getStreamInfo().getSignalInfo().getChannelCount()));
@@ -1251,6 +1254,10 @@ void setTrackReplayGainPeak(const QSqlRecord& record, const int column, Track* p
     pTrack->setReplayGain(replayGain);
 }
 
+void setTrackReplayGainOffset(const QSqlRecord& record, const int column, Track* pTrack) {
+    pTrack->setReplayGainOffset(record.value(column).toDouble());
+}
+
 void setTrackTimesPlayed(const QSqlRecord& record, const int column, Track* pTrack) {
     PlayCounter playCounter(pTrack->getPlayCounter());
     playCounter.setTimesPlayed(record.value(column).toInt());
@@ -1426,6 +1433,7 @@ TrackPointer TrackDAO::getTrackById(TrackId trackId) const {
             {"downbeat_position", setTrackDownbeatPosition},
             {"replaygain", setTrackReplayGainRatio},
             {"replaygain_peak", setTrackReplayGainPeak},
+            {"replaygain_offset", setTrackReplayGainOffset},
             {"timesplayed", setTrackTimesPlayed},
             {"last_played_at", setTrackLastPlayedAt},
             {"played", setTrackPlayed},
@@ -1743,6 +1751,7 @@ bool TrackDAO::updateTrack(const Track& track) const {
             "bpm=:bpm,"
             "replaygain=:replaygain,"
             "replaygain_peak=:replaygain_peak,"
+            "replaygain_offset=:replaygain_offset,"
             "timesplayed=:timesplayed,"
             "last_played_at=:last_played_at,"
             "played=:played,"

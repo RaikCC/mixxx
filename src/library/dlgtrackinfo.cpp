@@ -432,9 +432,14 @@ void DlgTrackInfo::updateTrackMetadataFields() {
     } else {
         txtBitrate->setText(bitrate + QChar(' ') + mixxx::audio::Bitrate::unit());
     }
-    txtReplayGain->setText(
-            mixxx::ReplayGain::ratioToString(
-                    m_trackRecord.getMetadata().getTrackInfo().getReplayGain().getRatio()));
+    QString replayGain = mixxx::ReplayGain::ratioToString(
+            m_trackRecord.getMetadata().getTrackInfo().getReplayGain().getRatio());
+    const double replayGainOffset = m_trackRecord.getReplayGainOffset();
+    if (!replayGain.isEmpty() && replayGainOffset != 0) {
+        replayGain += QStringLiteral(" (%1 dB)").arg(
+                mixxx::ReplayGain::offsetToString(replayGainOffset));
+    }
+    txtReplayGain->setText(replayGain);
 
     auto samplerate = m_trackRecord.getMetadata().getStreamInfo().getSignalInfo().getSampleRate();
     if (samplerate.isValid()) {

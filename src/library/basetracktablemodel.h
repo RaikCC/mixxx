@@ -199,7 +199,7 @@ class BaseTrackTableModel : public QAbstractTableModel, public TrackModel {
     /// COLUMN_LIBRARYTABLE_DURATION: double (seconds)/mixxx::Duration
     /// COLUMN_LIBRARYTABLE_BITRATE: int (kbps)/mixxx::audio::Bitrate
     /// COLUMN_LIBRARYTABLE_BPM: double (beats per minute)/mixxx::Bpm
-    /// COLUMN_LIBRARYTABLE_REPLAYGAIN: double (ratio)/mixxx::ReplayGain
+    /// COLUMN_LIBRARYTABLE_REPLAYGAIN: double (offset in dB), null without a ReplayGain
     /// COLUMN_LIBRARYTABLE_URL: QString (unsupported)
     /// COLUMN_LIBRARYTABLE_SAMPLERATE: int (Hz)/mixxx::audio::SampleRate (unsupported)
     /// COLUMN_LIBRARYTABLE_WAVESUMMARYHEX: QVariant (pass-through)

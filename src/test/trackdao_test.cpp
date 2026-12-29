@@ -330,6 +330,40 @@ TEST_F(TrackDAOTest, phrasesInFrontOfTheTrackPersisted) {
 
 // Loading a track sets the number of plays before the played flag. The check
 // mark of the session must not take that for "not played".
+TEST_F(TrackDAOTest, replayGainOffsetPersistedAcrossReload) {
+    const mixxx::FileInfo fileInfo(
+            QDir(QDir::tempPath()), QStringLiteral("replaygain-offset.mp3"));
+    TrackPointer pTrack = Track::newTemporary(mixxx::FileAccess(fileInfo));
+    pTrack->setDuration(135);
+    pTrack->setReplayGain(mixxx::ReplayGain(0.5, 0.9f));
+    pTrack->setReplayGainOffset(-0.5);
+    const TrackId trackId = internalCollection()->addTrack(pTrack, false);
+    ASSERT_TRUE(trackId.isValid());
+    pTrack.reset();
+
+    pTrack = internalCollection()->getTrackById(trackId);
+    ASSERT_TRUE(pTrack);
+    EXPECT_DOUBLE_EQ(0.5, pTrack->getReplayGain().getRatio());
+    EXPECT_DOUBLE_EQ(-0.5, pTrack->getReplayGainOffset());
+    pTrack->setReplayGainOffset(1.5);
+    ASSERT_EQ(TrackCollectionManager::SaveTrackResult::Saved,
+            trackCollectionManager()->saveTrack(pTrack));
+    pTrack.reset();
+    ASSERT_TRUE(GlobalTrackCacheLocker().isEmpty());
+
+    // The measured value on disk is not touched by the offset
+    QSqlQuery query(dbConnection());
+    ASSERT_TRUE(query.exec(QStringLiteral(
+            "SELECT replaygain, replaygain_offset FROM library")));
+    ASSERT_TRUE(query.next());
+    EXPECT_DOUBLE_EQ(0.5, query.value(0).toDouble());
+    EXPECT_DOUBLE_EQ(1.5, query.value(1).toDouble());
+
+    pTrack = internalCollection()->getTrackById(trackId);
+    ASSERT_TRUE(pTrack);
+    EXPECT_DOUBLE_EQ(1.5, pTrack->getReplayGainOffset());
+}
+
 TEST_F(TrackDAOTest, sessionPlayedSurvivesReloadingTheTrack) {
     auto& session = SessionPlayedTracks::instance();
     const mixxx::FileInfo fileInfo(

@@ -990,7 +990,7 @@ void BaseTrackPlayerImpl::slotTrackRatingChangeRequestRelative(int change) {
 
 void BaseTrackPlayerImpl::slotPlayToggled(double value) {
     if (value == 0 && m_replaygainPending) {
-        setReplayGain(m_pLoadedTrack->getReplayGain().getRatio());
+        setReplayGain(m_pLoadedTrack->getPlaybackReplayGain().getRatio());
     }
 }
 

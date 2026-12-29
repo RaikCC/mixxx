@@ -43,10 +43,14 @@ namespace {
 
 const mixxx::Logger kLogger("BaseTrackTableModel");
 
+/// With the decimal point of the user, like the BPM column
+QString localizedReplayGainOffset(const QVariant& offsetDb) {
+    return mixxx::ReplayGain::offsetToString(offsetDb.toDouble())
+            .replace(QChar('.'), QLocale().decimalPoint());
+}
+
 constexpr double kRelativeHeightOfCoverartToolTip =
         0.165; // Height of the image for the cover art tooltip (Relative to the available screen size)
-
-constexpr int kReplayGainPrecision = 2;
 
 inline QSqlDatabase cloneDatabase(
         const QSqlDatabase& prototype) {
@@ -788,24 +792,14 @@ QVariant BaseTrackTableModel::roleValue(
             if (rawValue.isNull()) {
                 return QVariant();
             }
-            double rgRatio;
-            if (rawValue.canConvert<mixxx::ReplayGain>()) {
-                rgRatio = rawValue.value<mixxx::ReplayGain>().getRatio();
-            } else {
-                VERIFY_OR_DEBUG_ASSERT(rawValue.canConvert<double>()) {
-                    return QVariant();
-                }
-                bool ok;
-                rgRatio = rawValue.toDouble(&ok);
-                VERIFY_OR_DEBUG_ASSERT(ok) {
-                    return QVariant();
-                }
+            VERIFY_OR_DEBUG_ASSERT(rawValue.canConvert<double>()) {
+                return QVariant();
             }
-            if (role == Qt::ToolTipRole || role == kDataExportRole) {
-                return mixxx::ReplayGain::ratioToString(rgRatio);
-            } else {
-                return mixxx::ReplayGain::ratioToString(rgRatio, kReplayGainPrecision);
-            }
+            return QVariant{(role == kDataExportRole
+                                            ? mixxx::ReplayGain::offsetToString(
+                                                      rawValue.toDouble())
+                                            : localizedReplayGainOffset(rawValue)) +
+                    QStringLiteral(" dB")};
         }
         case ColumnCache::COLUMN_LIBRARYTABLE_CHANNELS:
             // Not yet supported
@@ -845,6 +839,12 @@ QVariant BaseTrackTableModel::roleValue(
                 return QVariant();
             }
             return QVariant::fromValue(StarRating(rawValue.toInt()));
+        case ColumnCache::COLUMN_LIBRARYTABLE_REPLAYGAIN:
+            // A text and not a number: this gives a plain text field instead
+            // of a spin box, and ReplayGain::offsetFromString() interprets it.
+            return rawValue.isNull()
+                    ? QVariant()
+                    : QVariant{localizedReplayGainOffset(rawValue)};
         default:
             // Otherwise, just use the column value
             break;
@@ -975,7 +975,6 @@ Qt::ItemFlags BaseTrackTableModel::readWriteFlags(
             column == fieldIndex(ColumnCache::COLUMN_LIBRARYTABLE_DURATION) ||
             column == fieldIndex(ColumnCache::COLUMN_LIBRARYTABLE_FILETYPE) ||
             column == fieldIndex(ColumnCache::COLUMN_TRACKLOCATIONSTABLE_LOCATION) ||
-            column == fieldIndex(ColumnCache::COLUMN_LIBRARYTABLE_REPLAYGAIN) ||
             column == fieldIndex(ColumnCache::COLUMN_LIBRARYTABLE_SAMPLERATE) ||
             column == fieldIndex(ColumnCache::COLUMN_LIBRARYTABLE_SESSION_PLAYED) ||
             column == fieldIndex(ColumnCache::COLUMN_LIBRARYTABLE_WAVESUMMARYHEX)) {
@@ -993,6 +992,11 @@ Qt::ItemFlags BaseTrackTableModel::readWriteFlags(
         itemFlags |= Qt::ItemIsUserCheckable;
         // Allow editing of BPM only if not locked
         if (!isBpmLocked(index)) {
+            itemFlags |= Qt::ItemIsEditable;
+        }
+    } else if (column == fieldIndex(ColumnCache::COLUMN_LIBRARYTABLE_REPLAYGAIN)) {
+        // An offset has no meaning without the value it refers to
+        if (!rawValue(index).isNull()) {
             itemFlags |= Qt::ItemIsEditable;
         }
     } else {

@@ -167,6 +167,7 @@ class TrackCollection : public QObject,
     FRIEND_TEST(TrackDAOTest, referenceCuesPersistedAcrossReload);
     FRIEND_TEST(TrackDAOTest, phrasesPersistedAcrossReload);
     FRIEND_TEST(TrackDAOTest, phrasesInFrontOfTheTrackPersisted);
+    FRIEND_TEST(TrackDAOTest, replayGainOffsetPersistedAcrossReload);
     FRIEND_TEST(TrackDAOTest, sessionPlayedSurvivesReloadingTheTrack);
     TrackId addTrack(
             const TrackPointer& pTrack,

@@ -27,6 +27,7 @@ const QString LIBRARYTABLE_DURATION = QStringLiteral("duration");
 const QString LIBRARYTABLE_BITRATE = QStringLiteral("bitrate");
 const QString LIBRARYTABLE_BPM = QStringLiteral("bpm");
 const QString LIBRARYTABLE_REPLAYGAIN = QStringLiteral("replaygain");
+const QString LIBRARYTABLE_REPLAYGAIN_OFFSET = QStringLiteral("replaygain_offset");
 const QString LIBRARYTABLE_CUEPOINT = QStringLiteral("cuepoint");
 const QString LIBRARYTABLE_URL = QStringLiteral("url");
 const QString LIBRARYTABLE_SAMPLERATE = QStringLiteral("samplerate");

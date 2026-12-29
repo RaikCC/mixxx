@@ -19,6 +19,7 @@ TrackRecord::TrackRecord(TrackId id)
           m_mainCuePosition(mixxx::audio::kStartFramePos),
           m_rating(0),
           m_bpmLocked(false),
+          m_replayGainOffset(0.0),
           m_headerParsed(false) {
 }
 
@@ -374,6 +375,7 @@ bool operator==(const TrackRecord& lhs, const TrackRecord& rhs) {
             lhs.getBpmLocked() == rhs.getBpmLocked() &&
             lhs.getKeys() == rhs.getKeys() &&
             lhs.getRating() == rhs.getRating() &&
+            lhs.getReplayGainOffset() == rhs.getReplayGainOffset() &&
             lhs.m_headerParsed == rhs.m_headerParsed;
 }
 

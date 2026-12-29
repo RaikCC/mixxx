@@ -1,5 +1,8 @@
 #include "track/replaygain.h"
 
+#include <QRegularExpression>
+#include <cmath>
+
 #include "util/math.h"
 
 namespace mixxx {
@@ -112,6 +115,42 @@ double ReplayGain::normalizeRatio(double ratio) {
     } else {
         return kRatioUndefined;
     }
+}
+
+std::optional<double> ReplayGain::offsetFromString(const QString& text) {
+    QString number = text;
+    number.remove(QChar(' '));
+    if (number.endsWith(kGainUnit, Qt::CaseInsensitive)) {
+        number.chop(kGainUnit.size());
+    }
+    if (number.isEmpty()) {
+        return 0.0;
+    }
+    number.replace(QChar(','), QChar('.'));
+    // toDouble() also accepts "nan", which can't be told from a number with
+    // -ffast-math.
+    static const QRegularExpression s_number(
+            QStringLiteral("^[+-]?([0-9]+\\.?[0-9]*|\\.[0-9]+)$"));
+    if (!s_number.match(number).hasMatch()) {
+        return std::nullopt;
+    }
+    const double offsetDb = number.toDouble();
+    if (std::abs(offsetDb) > kMaxOffsetDb) {
+        return std::nullopt;
+    }
+    // Adding 0.0 turns -0.0 into 0.0
+    return std::round(offsetDb * 100) / 100 + 0.0;
+}
+
+QString ReplayGain::offsetToString(double offsetDb) {
+    QString number = QString::number(std::abs(offsetDb), 'f', 2);
+    if (number.endsWith(QChar('0'))) {
+        number.chop(1);
+    }
+    if (number == QStringLiteral("0.0")) {
+        return number;
+    }
+    return (offsetDb < 0 ? QChar('-') : QChar('+')) + number;
 }
 
 CSAMPLE ReplayGain::peakFromString(const QString& strPeak, bool* pValid) {

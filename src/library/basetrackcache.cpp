@@ -355,7 +355,10 @@ QVariant BaseTrackCache::getTrackValueForColumn(TrackPointer pTrack,
         return QVariant{pTrack->getBpm()};
     }
     if (fieldIndex(ColumnCache::COLUMN_LIBRARYTABLE_REPLAYGAIN) == column) {
-        return QVariant{pTrack->getReplayGain().getRatio()};
+        // Same as in the view of MixxxLibraryFeature
+        return pTrack->getReplayGain().hasRatio()
+                ? QVariant{pTrack->getReplayGainOffset()}
+                : QVariant{};
     }
     if (fieldIndex(ColumnCache::COLUMN_LIBRARYTABLE_PLAYED) == column ||
             fieldIndex(ColumnCache::COLUMN_LIBRARYTABLE_SESSION_PLAYED) == column) {

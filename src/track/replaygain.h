@@ -1,5 +1,6 @@
 #pragma once
 #include <QtDebug>
+#include <optional>
 
 #include "util/types.h"
 
@@ -92,6 +93,20 @@ public:
     static QString peakToString(CSAMPLE peak);
 
     static CSAMPLE normalizePeak(CSAMPLE peak);
+
+    // The offset is the user's correction of the loudness by ear, in dB. It is
+    // kept apart from the gain: 0 dB is the measured/normalized loudness.
+    //
+    // The limit guards against typing errors, e.g. "15" instead of "1.5",
+    // because an offset takes effect on a playing deck at once.
+    static constexpr double kMaxOffsetDb = 12.0;
+
+    // Accepts a decimal point or comma, an optional sign and an optional
+    // "dB". An empty string is 0 dB. Rounds to 0.01 dB. Returns nullopt if the
+    // text is not a number or if it exceeds the limit.
+    static std::optional<double> offsetFromString(const QString& text);
+    // One or two decimals and always with a sign, except for 0: "+1.5"
+    static QString offsetToString(double offsetDb);
 
     // Adjusts floating-point values to match their string representation
     // in file tags to account for rounding errors.

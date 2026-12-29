@@ -681,4 +681,17 @@ reapplying those migrations.
         PRIMARY KEY (track_id, ref_track_id, relation));
     </sql>
   </revision>
+  <revision version="44" min_compatible="3">
+    <description>
+      Add the library.replaygain_offset column: the user's correction of the
+      loudness by ear in dB, on top of library.replaygain. 0 dB is the
+      measured loudness, so that a new measurement does not overwrite the
+      correction and vice versa.
+      Backwards compatible: older Mixxx versions ignore the column, i.e. they
+      play the track at the measured loudness (min_compatible=3).
+    </description>
+    <sql>
+      ALTER TABLE library ADD COLUMN replaygain_offset REAL DEFAULT 0 NOT NULL;
+    </sql>
+  </revision>
 </schema>
