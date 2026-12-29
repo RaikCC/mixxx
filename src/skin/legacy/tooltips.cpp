@@ -540,7 +540,10 @@ void Tooltips::addStandardTooltips() {
             << tr("A phrase pulses when it ends where a phrase of another "
                   "deck starts, or starts where one ends.")
             << tr("Click a phrase to make its deck jump to the start of it, "
-                  "like to a hotcue.");
+                  "like to a hotcue.")
+            << tr("The numbered squares are the hotcues of the deck, the rings "
+                  "its saved loops. Hold Ctrl and click a hotcue, then one of "
+                  "another deck, to put the second on top of the first.");
 
     add("beats_translate_match_alignment")
             << tr("Adjust Beatgrid")

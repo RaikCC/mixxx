@@ -3,6 +3,7 @@
 #include "preferences/dialog/dlgpreferencepage.h"
 #include "preferences/usersettings.h"
 
+class QCheckBox;
 class QDoubleSpinBox;
 class QLineEdit;
 class QSpinBox;
@@ -28,6 +29,8 @@ class DlgPrefPhrases : public DlgPreferencePage {
 
     QSpinBox* m_pTimelineHeight{};
     QDoubleSpinBox* m_pTimelineSecondWidth{};
+    QCheckBox* m_pTimelineHotcues{};
+    QSpinBox* m_pTimelineHotcueMinSize{};
     QSpinBox* m_pSnapWindow{};
     QLineEdit* m_pAtlasPath{};
 };

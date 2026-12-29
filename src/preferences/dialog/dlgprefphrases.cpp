@@ -1,5 +1,6 @@
 #include "preferences/dialog/dlgprefphrases.h"
 
+#include <QCheckBox>
 #include <QDoubleSpinBox>
 #include <QFileDialog>
 #include <QFormLayout>
@@ -41,6 +42,26 @@ DlgPrefPhrases::DlgPrefPhrases(QWidget* pParent, UserSettingsPointer pConfig)
                "it takes to play at the current tempo of its deck. With a "
                "larger value less of the tracks fits on the strip."));
     pTimelineForm->addRow(tr("Width:"), m_pTimelineSecondWidth);
+
+    m_pTimelineHotcues = new QCheckBox(tr("Show the hotcues"), pTimelineGroup);
+    m_pTimelineHotcues->setToolTip(
+            tr("Shows the hotcues the deck works with at the moment, its own or "
+               "the reference hotcues, as squares with their number. A loop is "
+               "round."));
+    pTimelineForm->addRow(tr("Hotcues:"), m_pTimelineHotcues);
+
+    m_pTimelineHotcueMinSize = new QSpinBox(pTimelineGroup);
+    m_pTimelineHotcueMinSize->setRange(PhraseSettings::kMinTimelineHotcueMinSize,
+            PhraseSettings::kMaxTimelineHotcueMinSize);
+    m_pTimelineHotcueMinSize->setSuffix(tr(" px"));
+    m_pTimelineHotcueMinSize->setToolTip(
+            tr("Hotcues are a third as high as the phrases, but no smaller than "
+               "this. They never get higher than the phrases."));
+    pTimelineForm->addRow(tr("Smallest hotcue:"), m_pTimelineHotcueMinSize);
+    connect(m_pTimelineHotcues,
+            &QCheckBox::toggled,
+            m_pTimelineHotcueMinSize,
+            &QWidget::setEnabled);
 
     pMainLayout->addWidget(pTimelineGroup);
 
@@ -95,6 +116,9 @@ DlgPrefPhrases::DlgPrefPhrases(QWidget* pParent, UserSettingsPointer pConfig)
 void DlgPrefPhrases::slotUpdate() {
     m_pTimelineHeight->setValue(PhraseSettings::timelineHeight(m_pConfig));
     m_pTimelineSecondWidth->setValue(PhraseSettings::timelineSecondWidth(m_pConfig));
+    m_pTimelineHotcues->setChecked(PhraseSettings::timelineHotcues(m_pConfig));
+    m_pTimelineHotcueMinSize->setValue(PhraseSettings::timelineHotcueMinSize(m_pConfig));
+    m_pTimelineHotcueMinSize->setEnabled(m_pTimelineHotcues->isChecked());
     m_pSnapWindow->setValue(static_cast<int>(PhraseSettings::snapWindowMs(m_pConfig)));
     m_pAtlasPath->setText(m_pConfig->getValueString(PhraseSettings::kAtlasPathKey));
 }
@@ -103,6 +127,9 @@ void DlgPrefPhrases::slotApply() {
     m_pConfig->setValue(PhraseSettings::kTimelineHeightKey, m_pTimelineHeight->value());
     m_pConfig->setValue(PhraseSettings::kTimelineSecondWidthKey,
             m_pTimelineSecondWidth->value());
+    m_pConfig->setValue(PhraseSettings::kTimelineHotcuesKey, m_pTimelineHotcues->isChecked());
+    m_pConfig->setValue(PhraseSettings::kTimelineHotcueMinSizeKey,
+            m_pTimelineHotcueMinSize->value());
     m_pConfig->setValue(PhraseSettings::kSnapWindowMsKey,
             static_cast<double>(m_pSnapWindow->value()));
     m_pConfig->setValue(PhraseSettings::kAtlasPathKey, m_pAtlasPath->text().trimmed());
@@ -111,6 +138,8 @@ void DlgPrefPhrases::slotApply() {
 void DlgPrefPhrases::slotResetToDefaults() {
     m_pTimelineHeight->setValue(PhraseSettings::kDefaultTimelineHeight);
     m_pTimelineSecondWidth->setValue(PhraseSettings::kDefaultTimelineSecondWidth);
+    m_pTimelineHotcues->setChecked(PhraseSettings::kDefaultTimelineHotcues);
+    m_pTimelineHotcueMinSize->setValue(PhraseSettings::kDefaultTimelineHotcueMinSize);
     m_pSnapWindow->setValue(static_cast<int>(PhraseSettings::kDefaultSnapWindowMs));
     m_pAtlasPath->clear();
 }

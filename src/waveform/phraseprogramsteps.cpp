@@ -2,6 +2,7 @@
 
 #include <QCoreApplication>
 #include <QPointer>
+#include <cmath>
 
 #include "control/controlobject.h"
 #include "engine/phraseprogram.h"
@@ -177,12 +178,24 @@ int PhraseProgramSteps::removeForAlign(const QString& endGroup,
         const QString& startGroup,
         const Phrase* pStartPhrase,
         double startDeckPosition) {
-    sync();
     if (!pEndPhrase || !pStartPhrase) {
         return 0;
     }
-    const double endPoint = pEndPhrase->getEndPosition().value();
-    const double startPoint = pStartPhrase->getStartPosition().value();
+    return removeForAlign(endGroup,
+            pEndPhrase->getEndPosition().value(),
+            endDeckPosition,
+            startGroup,
+            pStartPhrase->getStartPosition().value(),
+            startDeckPosition);
+}
+
+int PhraseProgramSteps::removeForAlign(const QString& endGroup,
+        double endPoint,
+        double endDeckPosition,
+        const QString& startGroup,
+        double startPoint,
+        double startDeckPosition) {
+    sync();
     int removed = 0;
     for (int i = m_steps.size() - 1; i >= 0; --i) {
         const Step& step = m_steps.at(i);
@@ -198,8 +211,12 @@ int PhraseProgramSteps::removeForAlign(const QString& endGroup,
         } else {
             continue;
         }
-        const bool onTheWay = trigger > from && trigger < point;
-        const bool atThePoint = trigger == point && step.targetGroup == startGroup;
+        // A hotcue that sits on the edge of a phrase may be a fraction of a
+        // frame off.
+        const bool isSamePoint = std::abs(trigger - point) < 1.0;
+        const bool onTheWay = trigger > from && trigger < point && !isSamePoint;
+        const bool atThePoint =
+                isSamePoint && point > from && step.targetGroup == startGroup;
         if (onTheWay || atThePoint) {
             removeAt(i, true);
             ++removed;

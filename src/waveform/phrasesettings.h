@@ -29,6 +29,16 @@ constexpr double kDefaultTimelineSecondWidth = 8.0;
 constexpr double kMinTimelineSecondWidth = 0.5;
 constexpr double kMaxTimelineSecondWidth = 100.0;
 
+/// Whether the phrase timeline shows the hotcues, as numbered squares. They
+/// are a third as high as the phrases, but never smaller than this.
+inline const ConfigKey kTimelineHotcuesKey(kGroup, QStringLiteral("TimelineShowHotcues"));
+constexpr bool kDefaultTimelineHotcues = true;
+inline const ConfigKey kTimelineHotcueMinSizeKey(
+        kGroup, QStringLiteral("TimelineHotcueMinSizePx"));
+constexpr int kDefaultTimelineHotcueMinSize = 14;
+constexpr int kMinTimelineHotcueMinSize = 8;
+constexpr int kMaxTimelineHotcueMinSize = 60;
+
 /// How close, in milliseconds, a phrase start has to come to a phrase end of
 /// another deck to be pulled onto it while the phrase snap is on.
 inline const ConfigKey kSnapWindowMsKey(kGroup, QStringLiteral("SnapWindowMs"));
@@ -61,6 +71,18 @@ inline double timelineSecondWidth(const UserSettingsPointer& pConfig) {
             ? pConfig->getValue(kTimelineSecondWidthKey, kDefaultTimelineSecondWidth)
             : kDefaultTimelineSecondWidth;
     return std::clamp(value, kMinTimelineSecondWidth, kMaxTimelineSecondWidth);
+}
+
+inline bool timelineHotcues(const UserSettingsPointer& pConfig) {
+    return pConfig ? pConfig->getValue(kTimelineHotcuesKey, kDefaultTimelineHotcues)
+                   : kDefaultTimelineHotcues;
+}
+
+inline int timelineHotcueMinSize(const UserSettingsPointer& pConfig) {
+    const int value = pConfig
+            ? pConfig->getValue(kTimelineHotcueMinSizeKey, kDefaultTimelineHotcueMinSize)
+            : kDefaultTimelineHotcueMinSize;
+    return std::clamp(value, kMinTimelineHotcueMinSize, kMaxTimelineHotcueMinSize);
 }
 
 inline double snapWindowMs(const UserSettingsPointer& pConfig) {

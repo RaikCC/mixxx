@@ -279,6 +279,42 @@ TEST_F(PhraseProgramStepsTest, AlignRemovesTheStepsThatWouldFireOnTheWay) {
     EXPECT_EQ(3, PhraseProgram::instance().stepCountForTest());
 }
 
+// The same for two hotcues, which may sit on the edge of a phrase or not.
+TEST_F(PhraseProgramStepsTest, AligningHotcuesRemovesTheStepsOnTheWay) {
+    // Deck 1 is at 25 s, its hotcue is at 35 s; deck 2 is put at 45 s, its
+    // hotcue is at 55 s.
+    steps().add(m_sGroup1, m_pTrack1, m_pA, m_sGroup1, m_pTrack1, m_pB);
+    // The end of B lies behind the hotcue.
+    steps().add(m_sGroup1, m_pTrack1, m_pB, m_sGroup1, m_pTrack1, m_pA);
+    ASSERT_EQ(2, steps().steps().size());
+    EXPECT_EQ(1,
+            steps().removeForAlign(m_sGroup1,
+                    frames(35.0),
+                    frames(25.0),
+                    m_sGroup2,
+                    frames(55.0),
+                    frames(45.0)));
+    ASSERT_EQ(1, steps().steps().size());
+    EXPECT_EQ(m_pB, steps().steps().first().pTrigger);
+}
+
+TEST_F(PhraseProgramStepsTest, AligningPassedHotcuesRemovesNothing) {
+    // Both decks are 3 s behind their hotcue. There is nothing on the way, not
+    // even a step whose trigger is the place of the hotcue itself (the end of
+    // A), nor one that is still to come (the end of B).
+    const double endOfA = m_pA->getEndPosition().value();
+    steps().add(m_sGroup1, m_pTrack1, m_pA, m_sGroup2, m_pTrack2, m_pX);
+    steps().add(m_sGroup1, m_pTrack1, m_pB, m_sGroup2, m_pTrack2, m_pX);
+    EXPECT_EQ(0,
+            steps().removeForAlign(m_sGroup1,
+                    endOfA,
+                    endOfA + frames(3.0),
+                    m_sGroup2,
+                    frames(50.0),
+                    frames(53.0)));
+    EXPECT_EQ(2, steps().steps().size());
+}
+
 TEST_F(PhraseProgramStepsTest, AlignLeavesStepsBehindTheDecksAndOnOtherDecksAlone) {
     // Deck 1 is at 31 s, behind the end of A, heading for the end of B.
     steps().add(m_sGroup1, m_pTrack1, m_pA, m_sGroup1, m_pTrack1, m_pB);

@@ -7,6 +7,7 @@
 #include <QTimer>
 
 #include "preferences/usersettings.h"
+#include "track/cue.h"
 #include "track/phrase.h"
 #include "track/track_decl.h"
 #include "waveform/phrasealignmentsnapshot.h"
@@ -73,6 +74,21 @@ class WWaveformViewer;
 /// block, and a white one at the left end of the phrase that is jumped to,
 /// pointing into it. The two phrases of the step that fires next pulse in
 /// their fill colour.
+///
+/// The hotcues the deck works with at the moment - its own or the reference
+/// hotcues, see ReferenceHotcues - are squares in their colour with their
+/// number, at the top of the row. Their left edge is where the hotcue is. A
+/// loop is a ring with an arrow instead. They lie on top of the blocks, below
+/// the pennants; PhraseTimelineMarkers says where each goes if they get in each
+/// other's way. The names of the phrases make room for them if they can. Both
+/// whether they are shown and their least size are settings.
+///
+/// To the mouse the hotcues are not there, so that short phrases can still be
+/// hit - except for Ctrl + click: that lines two hotcues of different decks up
+/// just like two phrases, but one on top of the other, and also if the first
+/// has been passed already (`hotcue_align`, see PhraseControl). The hotcue that
+/// was picked first blinks. A hotcue and a phrase cannot be combined: while one
+/// is picked, clicks on the other kind do nothing.
 ///
 /// A white frame marks the part of a track the recommendations refer to (see
 /// PhraseMatchMarks): dashed for the candidate that is selected in the list,
@@ -144,10 +160,39 @@ class WPhraseTimeline : public WWidget {
         TrackPointer pTrack;
         /// Null between phrases.
         PhrasePointer pPhrase;
+        /// The hotcue that is drawn there, if any and if no pennant covers it.
+        CuePointer pHotcue;
         /// Frames of the track a pixel stands for, at the tempo of the deck.
         double framesPerPixel{0.0};
     };
     Hit hitTest(const QPointF& pos) const;
+
+    /// A hotcue as it is drawn.
+    struct HotcueBox {
+        CuePointer pCue;
+        QRectF rect;
+    };
+    /// The hotcues of a row from left to right, also those that are not in
+    /// view. Empty if they are switched off.
+    QList<HotcueBox> hotcueBoxes(const PhraseAlignmentSnapshot::DeckState& deckState,
+            const Layout& layout,
+            qreal y) const;
+
+    /// The numbered flags of the programme steps on a block.
+    struct Pennant {
+        QRectF rect;
+        QString text;
+        bool trigger{false};
+    };
+    struct Pennants {
+        QList<Pennant> list;
+        /// What they leave free of the block.
+        qreal left{0.0};
+        qreal right{0.0};
+    };
+    /// `withPending`: with the one of a half-made step.
+    Pennants pennantsOf(
+            const PhrasePointer& pPhrase, const QRectF& block, bool withPending) const;
 
     /// Where the play marker of the waveforms is, in the coordinates of the
     /// strip; the middle of the plot if there is no waveform to go by.
@@ -191,6 +236,9 @@ class WPhraseTimeline : public WWidget {
     /// The second Ctrl + click: lines the deck of `hit` up against the phrase
     /// picked by the first.
     void alignToPending(const Hit& hit);
+    /// The same for the hotcue of `hit` and the hotcue picked by the first.
+    void alignHotcueToPending(const Hit& hit);
+    void pickForAlign(const Hit& hit, bool isHotcue);
     void dropPendingTrigger();
     void dropPendingAlign();
     void handleRightClick(const Hit& hit, Qt::KeyboardModifiers modifiers);
@@ -226,10 +274,12 @@ class WPhraseTimeline : public WWidget {
     PhrasePointer m_pPendingTrigger;
 
     // Lining two phrases up: the phrase picked first, whose end the phrase
-    // picked next is going to start at.
+    // picked next is going to start at. Or two hotcues: the hotcue picked
+    // first. Never both.
     QString m_alignGroup;
     TrackWeakPointer m_pAlignTrack;
     PhrasePointer m_pAlignEnd;
+    CuePointer m_pAlignHotcue;
 
     // Where the pointer is, for the glow under it while Shift or Ctrl is held.
     bool m_bHovered{false};

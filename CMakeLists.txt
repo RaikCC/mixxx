@@ -1720,6 +1720,7 @@ add_library(
   src/widget/wanalysislibrarytableview.cpp
   src/widget/wbasewidget.cpp
   src/widget/wbattery.cpp
+  src/widget/phrasetimelinemarkers.cpp
   src/widget/wphrasetimeline.cpp
   src/widget/wrecommendationpanel.cpp
   src/widget/wrecommendationtableview.cpp
@@ -2835,6 +2836,7 @@ if(BUILD_TESTING)
     src/test/taglibtest.cpp
     src/test/trackdao_test.cpp
     src/test/phrase_test.cpp
+    src/test/phrasetimelinemarkers_test.cpp
     src/test/beatfollow_test.cpp
     src/test/loopfrontcut_test.cpp
     src/test/phrasecontrol_test.cpp

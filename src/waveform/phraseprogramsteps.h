@@ -82,6 +82,15 @@ class PhraseProgramSteps : public QObject {
             const Phrase* pStartPhrase,
             double startDeckPosition);
 
+    /// The same for any two points that are lined up, like two hotcues. If the
+    /// decks have passed them already nothing is on the way.
+    int removeForAlign(const QString& endGroup,
+            double endPoint,
+            double endDeckPosition,
+            const QString& startGroup,
+            double startPoint,
+            double startDeckPosition);
+
     void clear();
 
     /// The numbers (from 1) of the steps triggered by the end of `pPhrase`.
