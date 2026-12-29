@@ -219,7 +219,8 @@ ist) öffnet ein freies Textfeld. Die Korrektur wirkt **sofort, auch auf laufend
   bewusst gegen ungewollte Sprünge (z. B. nach einer Analyse).
   `setReplayGainOffset()` emittiert deshalb `replayGainAdjusted` mit **leerer**
   `requestingPlayerGroup`: gilt sofort auf jedem Deck, und keins gleicht die Änderung
-  über sein Pregain aus. `EnginePregain` blendet über ~1 s um, es knackst nicht.
+  über sein Pregain aus. `EnginePregain` zieht den Pegel innerhalb eines Audiopuffers
+  nach, es knackst nicht.
 - **„Update ReplayGain from Deck Gain"** (Upstream, Deck-Menü und CO
   `update_replaygain_from_pregain`) schreibt jetzt in die Abweichung.
 - **Ohne ReplayGain** ist die Zelle leer und nicht bearbeitbar: es gibt nichts, wovon
