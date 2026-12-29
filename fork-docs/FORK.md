@@ -509,10 +509,49 @@ Phrase hat ihren eigenen Anfang und ihre eigene Länge, es gibt kein Raster.
     exakte Seek plus ein Start an `requestSyncPhase()` vorbei. Pre-Align und
     die Programmschritte benutzen es; Test
     `PreAlign_IsExactWithQuantizeOnWhenItStartsTheDeck`.
+  - **Gerechnet wird in der Engine, zu Beginn eines Puffers**
+    (`PhraseControl::processAlignRequest()`, aufgerufen aus
+    `EngineMixer::process()`, bevor die Decks an der Reihe sind; seit
+    2026-12-29, gilt für Pre-Align, beide Aligns und den Snap). Vorher las der
+    Oberflächen-Thread die Position des anderen Decks und stellte danach den
+    Sprung ein. Lief dazwischen ein Audio-Durchlauf, lag das Deck einen Puffer
+    daneben (46 ms, in der Messung bei etwa jedem zweiten Align). Bei Sync
+    fiel das kaum auf, weil Sync es wegzog. Test
+    `HotcueAlignTest.IsExactWhateverTheEngineIsDoing` (Engine in eigenem
+    Thread; ohne die Änderung 44 von 60 daneben).
+  - **Sync übernimmt die neue Lage** (`BpmControl::keepAlignment()`, beide
+    Decks). Mixxx merkt sich bei Sync + Quantize, wie weit ein Deck am Jogwheel
+    verschoben wurde (`m_dUserOffset`), und zieht es nach jedem Sprung dorthin
+    zurück. Nach einem exakten Align hieß das: bis zu einen halben Beat
+    daneben, davor oder danach, und beim nächsten Align wieder. Raik hat genau
+    das gemeldet. Jetzt wird der Abstand, den der Align hergestellt hat, zum
+    neuen gemerkten Versatz, als hätte man das Deck von Hand dorthin
+    geschoben. Folge: Auch Hotcues, die nicht auf einem Beat liegen, bleiben
+    unter Sync aufeinander. Tests `SyncKeeps…`.
+    Dazu beendet ein Align einen ausklingenden Schubs am Jogwheel
+    (`RateControl::endNudge()`; der Filter läuft sonst über 25 Puffer, gut eine
+    Sekunde, nach), der Snap nicht.
+  - **Grenze: Sync erst nach dem Align einschalten** ändert das Tempo und
+    verschiebt die Hotcues wieder gegeneinander (gemessen 0,2–0,45 s bei 132
+    gegen 140 BPM, Hotcue 3–11 s vorbei). So gewollt (Raik, 2026-12-29).
   - Liegt die Phrase näher am Track-Anfang als der Abstand, landet das Deck
     vor dem Track-Anfang und läuft von dort hinein. Hat das andere Deck keinen
     Wechsel mehr vor sich (keine Phrasen, oder hinter der letzten), passiert
     nichts.
+- **Align zwischen zwei Hotcues (2026-12-29):** Strg + Klick auf einen Hotcue
+  im Streifen, dann Strg + Klick auf einen Hotcue eines anderen Decks: Das
+  zweite Deck wird so gesetzt, dass beide Hotcues genau übereinanderliegen
+  (bei Loops zählt der Anfang). Sonst wie der Align zwischen Phrasen im
+  nächsten Punkt: Control `hotcue_align` statt `phrase_align`, dieselben zwei
+  Controls davor, Mitstarten, Programmschritte unterwegs werden gelöscht.
+  - **Auch wenn der erste Hotcue schon vorbei ist** — dann steht das zweite
+    Deck gleich weit hinter seinem. Von Raik ausdrücklich gewollt, um einen
+    verpennten Übergang nachträglich auszurichten. Wäre der zweite Track dort
+    schon zu Ende, passiert nichts.
+  - **Hotcue und Phrase lassen sich nicht kombinieren.** Der erste Klick
+    entscheidet; Klicks auf die andere Art tun nichts, bis Strg losgelassen
+    wird, und leuchten auch nicht unter dem Zeiger. Der gewählte Hotcue
+    blinkt mit weißem Rahmen, der zweite wird nicht markiert.
 - **Align zwischen zwei gewählten Phrasen (2026-12-12):** Raiks Umbau des
   Pre-Align. **Strg + Klick auf einen Block im Streifen, dann Strg + Klick
   auf einen Block eines anderen Decks:** Das Deck des zweiten Klicks wird
@@ -575,9 +614,8 @@ Phrase hat ihren eigenen Anfang und ihre eigene Länge, es gibt kein Raster.
     Gerechnet wird wie bei Pre-Align in Echtzeit, der Sprung ist ein exakter
     Seek.
   - **Bekannte Grenzen:** Sprünge per Beatjump oder Hotcue zählen nicht als
-    Bewegung und rasten nicht. Mit Sync-Lock und Phrasen, die nicht auf dem
-    Beatgrid liegen, können sich Snap (exakte Zeit) und Sync (Beat-Phase)
-    gegenseitig nachregeln; mit Phrasen auf dem Grid verlangen beide dasselbe.
+    Bewegung und rasten nicht. (Dass Sync nach dem Einrasten nachregelt, gibt
+    es seit 2026-12-29 nicht mehr, siehe `keepAlignment()` oben.)
 - **Hervorhebung zusammenfallender Phrasen:** Fällt das Ende einer Phrase auf
   den Anfang einer Phrase eines anderen Decks (Toleranz 15 ms,
   `PhraseStyle::kCoincideToleranceSeconds`), pulsiert **die Phrase, die
@@ -658,10 +696,29 @@ Phrase hat ihren eigenen Anfang und ihre eigene Länge, es gibt kein Raster.
     („nach Beats ergibt ja keinen Sinn", 2026-12-10).
   - **Die Maus im Streifen** (alles in `WPhraseTimeline`):
     Klick = Sprung an den Phrasenanfang; Ziehen = Deck bewegen; Strg + Klick
-    auf zwei Blöcke = Align (oben); Shift + Klick auf zwei Blöcke =
+    auf zwei Blöcke oder zwei Hotcues = Align (oben); Shift + Klick auf zwei Blöcke =
     Programmschritt anlegen; Rechtsklick = Phrase für Empfehlungen
     wählen; Shift + Rechtsklick = einen Schritt löschen, Strg + Shift +
     Rechtsklick = alle. Einzelheiten folgen.
+  - **Hotcues im Streifen (2026-12-29):** Die Hotcues, mit denen das Deck
+    gerade arbeitet — eigene oder REF (`ReferenceHotcues::currentBank()`) —,
+    als Quadrate in ihrer Farbe mit der Nummer, am oberen Rand der Zeile, die
+    linke Kante genau an der Stelle des Hotcues. Gespeicherte Loops sind ein
+    Ring mit Pfeil auf dunklem Grund. Kantenlänge = ein Drittel der Zeile, aber
+    mindestens die Einstellung (14 px) und nie höher als die Zeile.
+    - **Platzmangel** (`phrasetimelinemarkers`, ohne Qt-Widgets testbar): Was
+      sich überdeckt, wird gestapelt, soweit ganze Quadrate in die Zeile
+      passen; was dann noch übrig ist, hängt direkt rechts daran. Gerechnet
+      wird relativ zum Track-Anfang, damit beim Abspielen nichts umspringt.
+    - **Namen** weichen nach rechts aus, werden dafür notfalls kürzer
+      („Groove · 32" → „GRV 32" → „GRV"); passt gar nichts, bleibt der Name,
+      wo er war, und der Hotcue deckt ihn zu.
+    - **Ebenen:** Blöcke, Rahmen der Empfehlungen, Hotcues, Fähnchen der
+      Programmschritte, Spiellinie.
+    - **Für die Maus sind sie nicht da** — Klick, Ziehen, Rechtsklick und
+      Shift meinen den Block darunter, sonst wären kurze Phrasen kaum zu
+      treffen (Raik) —, außer mit Strg (Align, oben). Ein Fähnchen über einem
+      Hotcue zählt auch dann als Phrase.
   - **Ziehen bewegt das Deck** (2026-12-10): Mit gedrückter Taste seitwärts
     gezogen folgt das Deck der Zeile dem Zeiger — die Blöcke bleiben unter der
     Maus. Ob ein Druck Klick oder Zug wird, entscheidet sich erst bei 4 px
@@ -863,10 +920,11 @@ Phrase hat ihren eigenen Anfang und ihre eigene Länge, es gibt kein Raster.
     Tastaturfokus). In der X11-Test-Instanz funktioniert das.
 - **Einstellungsseite „Phrases"** (`DlgPrefPhrases`, programmatisch wie die
   ETA-Notes-Seite, eigenes Icon in `res/mixxx.qrc`): Höhe des Streifens,
-  Breite pro Sekunde, Fangfenster des Snaps. Die Werte stehen in der Gruppe
-  `[Phrases]` der `mixxx.cfg`; Schlüssel, Vorgaben und Grenzen in
-  `src/waveform/phrasesettings.h`. Gelesen wird dort, wo der Wert gebraucht
-  wird, jedes Mal neu — kein Zwischenspeicher, „Anwenden" wirkt sofort.
+  Breite pro Sekunde, Hotcues im Streifen (an/aus, Mindestgröße), Fangfenster
+  des Snaps. Die Werte stehen in der Gruppe `[Phrases]` der `mixxx.cfg`;
+  Schlüssel, Vorgaben und Grenzen in `src/waveform/phrasesettings.h`. Gelesen
+  wird dort, wo der Wert gebraucht wird, jedes Mal neu — kein
+  Zwischenspeicher, „Anwenden" wirkt sofort.
 - **Ganze Beats (2026-12-13):** Eine Phrase ist immer eine ganze Zahl Beats
   lang. Raik: „Die Phrases sollten sowieso nur ganzzahlige Beatlängen
   haben." Krumme Längen waren auf zwei Wegen entstanden (5 von 470 Phrases
@@ -1003,6 +1061,7 @@ Phrase hat ihren eigenen Anfang und ihre eigene Länge, es gibt kein Raster.
   `src/test/loopfrontcut_test.cpp`, `src/test/sawtoothenginetest.h`,
   `src/track/beatfollow.{h,cpp}`, `src/test/beatfollow_test.cpp`,
   `src/waveform/phrasealignmentsnapshot.{h,cpp}`, `src/widget/wphrasetimeline.{h,cpp}`,
+  `src/widget/phrasetimelinemarkers.{h,cpp}`, `src/test/phrasetimelinemarkers_test.cpp`,
   `src/waveform/phrasesettings.h`, `src/preferences/dialog/dlgprefphrases.{h,cpp}`,
   `res/images/preferences/{dark,light}/ic_preferences_phrases.svg`,
   `src/waveform/renderers/allshader/waveformrenderphrases.{h,cpp}`,
@@ -1070,7 +1129,14 @@ von `atlas.py`, hier nur gelesen), Pfad auf der Einstellungsseite „Phrases"
   ausgeblendet, geht der Fokus auf die Seitenleiste; dafür blendet es sich
   selbst ein und aus statt über eine `<Connection>` im Skin.
 - **`!` vor dem Typ** in der großen Waveform: Der Atlas hat zu Track, Anfang und
-  Ende keinen Vektor beider Modelle, auch sofort nach dem Verschieben.
+  Ende keinen Vektor beider Modelle, auch sofort nach dem Verschieben. Anfang
+  und Ende dürfen je 44 Frames (1 ms) danebenliegen
+  (`PhraseIndex::kToleranceFrames`, seit 2026-12-29): Das Beatgrid einen
+  Schritt hin und zurück geschoben landet 1 Frame neben dem Ausgangspunkt, weil
+  Mixxx beim Verschieben abrundet; vorher blieb das `!` dann stehen. Ein
+  einzelner Schritt (5 ms) ist weiter eine Änderung. Dieselbe Zahl steht als
+  `TOLERANZ_F` in `~/phrasen-atlas/gemeinsam.py`, sonst würde das Skript solche
+  Phrasen neu rechnen.
 
 - **Vorhören:** Die Spalte „Preview" zeigt schematisch alle Blöcke des Tracks in
   den Farben der Typen (Breite nach Länge, aber mindestens 11 px, damit jeder
