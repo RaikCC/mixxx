@@ -501,13 +501,28 @@ audio::FramePos phrasePreAlignPosition(audio::FramePos ownTarget,
         audio::FramePos otherPosition,
         audio::FramePos otherBoundary,
         double otherFramesPerSecond) {
-    if (!ownTarget.isValid() || !otherPosition.isValid() ||
-            !otherBoundary.isValid() || otherBoundary <= otherPosition ||
+    if (!otherPosition.isValid() || !otherBoundary.isValid() ||
+            otherBoundary <= otherPosition) {
+        return {};
+    }
+    return alignedPosition(ownTarget,
+            ownFramesPerSecond,
+            otherPosition,
+            otherBoundary,
+            otherFramesPerSecond);
+}
+
+audio::FramePos alignedPosition(audio::FramePos ownPoint,
+        double ownFramesPerSecond,
+        audio::FramePos otherPosition,
+        audio::FramePos otherPoint,
+        double otherFramesPerSecond) {
+    if (!ownPoint.isValid() || !otherPosition.isValid() || !otherPoint.isValid() ||
             ownFramesPerSecond <= 0 || otherFramesPerSecond <= 0) {
         return {};
     }
-    const double seconds = (otherBoundary - otherPosition) / otherFramesPerSecond;
-    return ownTarget - seconds * ownFramesPerSecond;
+    const double seconds = (otherPoint - otherPosition) / otherFramesPerSecond;
+    return ownPoint - seconds * ownFramesPerSecond;
 }
 
 namespace PhraseAlignment {

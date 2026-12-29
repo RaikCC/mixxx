@@ -95,6 +95,12 @@ PhraseControl::PhraseControl(const QString& group, UserSettingsPointer pConfig)
             &ControlObject::valueChanged,
             this,
             &PhraseControl::slotAlign);
+    m_pCOHotcueAlign = std::make_unique<ControlObject>(
+            ConfigKey(group, "hotcue_align"), false, false, false, -1.0);
+    connect(m_pCOHotcueAlign.get(),
+            &ControlObject::valueChanged,
+            this,
+            &PhraseControl::slotHotcueAlign);
     // bIgnoreNops = false: a controller sets these to 1 with every step.
     m_pCONext = std::make_unique<ControlObject>(
             ConfigKey(group, "phrase_next"), false);
@@ -174,6 +180,7 @@ void PhraseControl::notifySeek(mixxx::audio::FramePos position) {
 void PhraseControl::trackLoaded(TrackPointer pNewTrack) {
     Q_UNUSED(pNewTrack);
     m_lastStepTarget = mixxx::audio::kInvalidFramePos;
+    m_bAlignRequested.store(false);
     if (m_programDeck >= 0) {
         PhraseProgram::instance().notifyTrackChanged(m_programDeck);
     }
@@ -327,9 +334,6 @@ void PhraseControl::slotPreAlign(double enginePosition) {
     if (!pOtherTrack) {
         return;
     }
-    // The position the other deck starts its next buffer with. Our seek
-    // takes effect at the start of that same buffer, so the two positions
-    // refer to the same moment.
     const mixxx::audio::FramePos otherBoundary = mixxx::PhraseLayout::nextBoundary(
             pOtherTrack->getPhrases(), pOtherBuffer->getExactPlayPos());
     if (!otherBoundary.isValid()) {
@@ -340,6 +344,14 @@ void PhraseControl::slotPreAlign(double enginePosition) {
 }
 
 void PhraseControl::slotAlign(double enginePosition) {
+    alignToPicked(enginePosition, PassedPoint::Ignore);
+}
+
+void PhraseControl::slotHotcueAlign(double enginePosition) {
+    alignToPicked(enginePosition, PassedPoint::Allow);
+}
+
+void PhraseControl::alignToPicked(double enginePosition, PassedPoint passedPoint) {
     if (!std::isfinite(enginePosition)) {
         return;
     }
@@ -361,20 +373,44 @@ void PhraseControl::slotAlign(double enginePosition) {
     }
     alignTo(pOtherBuffer,
             mixxx::audio::FramePos::fromEngineSamplePos(otherEnd),
-            mixxx::audio::FramePos::fromEngineSamplePos(enginePosition));
+            mixxx::audio::FramePos::fromEngineSamplePos(enginePosition),
+            passedPoint);
 }
 
 void PhraseControl::alignTo(EngineBuffer* pOtherBuffer,
         mixxx::audio::FramePos otherBoundary,
-        mixxx::audio::FramePos ownTarget) {
-    EngineBuffer* pOwnBuffer = getEngineBuffer();
+        mixxx::audio::FramePos ownTarget,
+        PassedPoint passedPoint,
+        AfterNudge afterNudge) {
     const TrackPointer pOtherTrack = pOtherBuffer ? pOtherBuffer->getLoadedTrack() : TrackPointer();
-    if (!pOwnBuffer || !pOwnBuffer->getLoadedTrack() || !pOtherTrack) {
+    if (!pOtherTrack || !pOtherTrack->getSampleRate().isValid()) {
         return;
     }
-    // The position the other deck starts its next buffer with. Our seek
-    // takes effect at the start of that same buffer, so the two positions
-    // refer to the same moment.
+    AlignRequest request;
+    request.pOtherBuffer = pOtherBuffer;
+    request.otherBoundary = otherBoundary;
+    request.ownTarget = ownTarget;
+    request.otherSampleRate = pOtherTrack->getSampleRate().value();
+    request.passedPoint = passedPoint;
+    request.afterNudge = afterNudge;
+    m_alignRequest.setValue(request);
+    m_bAlignRequested.store(true);
+}
+
+void PhraseControl::processAlignRequest() {
+    if (!m_bAlignRequested.exchange(false)) {
+        return;
+    }
+    const AlignRequest request = m_alignRequest.getValue();
+    EngineBuffer* pOwnBuffer = getEngineBuffer();
+    EngineBuffer* pOtherBuffer = request.pOtherBuffer;
+    if (!pOwnBuffer || !pOwnBuffer->isTrackLoaded() ||
+            !pOtherBuffer || !pOtherBuffer->isTrackLoaded()) {
+        return;
+    }
+    // The position the other deck starts this buffer with. Our seek takes
+    // effect at the start of the same buffer, so the two positions refer to
+    // the same moment.
     const mixxx::audio::FramePos otherPosition = pOtherBuffer->getExactPlayPos();
 
     // The speed each deck plays at, or will play at once it is started: the
@@ -384,19 +420,29 @@ void PhraseControl::alignTo(EngineBuffer* pOtherBuffer,
     const double ownFramesPerSecond = info.sampleRate.isValid()
             ? info.sampleRate.value() * pOwnBuffer->getRateRatio()
             : 0.0;
-    const mixxx::audio::SampleRate otherSampleRate = pOtherTrack->getSampleRate();
-    const double otherFramesPerSecond = otherSampleRate.isValid()
-            ? otherSampleRate.value() * pOtherBuffer->getRateRatio()
-            : 0.0;
+    const double otherFramesPerSecond =
+            request.otherSampleRate * pOtherBuffer->getRateRatio();
 
-    const mixxx::audio::FramePos position = mixxx::phrasePreAlignPosition(
-            ownTarget,
+    const auto calculate = request.passedPoint == PassedPoint::Allow
+            ? &mixxx::alignedPosition
+            : &mixxx::phrasePreAlignPosition;
+    const mixxx::audio::FramePos position = calculate(request.ownTarget,
             ownFramesPerSecond,
             otherPosition,
-            otherBoundary,
+            request.otherBoundary,
             otherFramesPerSecond);
-    if (!position.isValid()) {
+    if (!position.isValid() ||
+            (info.trackEndPosition.isValid() && position >= info.trackEndPosition)) {
         return;
+    }
+
+    // Sync would undo the alignment if one of the decks has been nudged since
+    // it is on: it brings them back to the distance they had after that.
+    pOwnBuffer->keepAlignment();
+    pOtherBuffer->keepAlignment();
+    if (request.afterNudge == AfterNudge::End) {
+        pOwnBuffer->endNudge();
+        pOtherBuffer->endNudge();
     }
 
     // An exact seek, not an ordinary one. With quantize on an ordinary seek
@@ -547,7 +593,7 @@ void PhraseControl::updateSnap(qint64 nowMs) {
     // The closest pair of one of our phrase starts and a phrase end of any
     // other playing deck, over the whole of the tracks.
     mixxx::PhraseAlignment::Match best;
-    mixxx::PhraseAlignment::Deck bestOther;
+    EngineBuffer* pBestOther = nullptr;
     const int numDecks = static_cast<int>(
             ControlObject::get(ConfigKey(QStringLiteral("[App]"), QStringLiteral("num_decks"))));
     for (int i = 1; i <= numDecks; ++i) {
@@ -567,7 +613,7 @@ void PhraseControl::updateSnap(qint64 nowMs) {
                 (!best.isValid() ||
                         std::abs(match.offsetSeconds) < std::abs(best.offsetSeconds))) {
             best = match;
-            bestOther = other;
+            pBestOther = pOtherBuffer;
         }
     }
 
@@ -575,6 +621,14 @@ void PhraseControl::updateSnap(qint64 nowMs) {
         standDown();
         return;
     }
+
+    const auto snap = [this, &best, pBestOther]() {
+        alignTo(pBestOther,
+                best.pEndPhrase->getEndPosition(),
+                best.pStartPhrase->getStartPosition(),
+                PassedPoint::Ignore,
+                AfterNudge::FadeOut);
+    };
 
     // Inside the snap window of `best`.
     if (scratching) {
@@ -585,7 +639,7 @@ void PhraseControl::updateSnap(qint64 nowMs) {
     if (moved) {
         if (m_bSnapArmed) {
             // Nudged into the window: snap at once, so it is felt and seen.
-            snapTo(own, bestOther, best);
+            snap();
             m_bSnapArmed = false;
         }
         m_bSnapSettlePending = true;
@@ -594,20 +648,8 @@ void PhraseControl::updateSnap(qint64 nowMs) {
     // The deck plays at its normal speed. If it was moved inside the window
     // and the movement is over, put it exactly on the spot.
     if (m_bSnapSettlePending && nowMs - m_lastMovedMs >= kSettleDelayMs) {
-        snapTo(own, bestOther, best);
+        snap();
         m_bSnapArmed = false;
         m_bSnapSettlePending = false;
     }
-}
-
-void PhraseControl::snapTo(const mixxx::PhraseAlignment::Deck& own,
-        const mixxx::PhraseAlignment::Deck& other,
-        const mixxx::PhraseAlignment::Match& match) {
-    const mixxx::audio::FramePos position =
-            mixxx::PhraseAlignment::alignedPosition(own, other, match);
-    if (!position.isValid()) {
-        return;
-    }
-    // Exact, for the same reason as in slotPreAlign().
-    seekExact(position);
 }

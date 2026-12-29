@@ -373,6 +373,11 @@ double RateControl::getWheelFactor() const {
     return m_pWheel->get();
 }
 
+void RateControl::endNudge() {
+    m_pJog->set(0.);
+    m_pJogFilter->clear();
+}
+
 double RateControl::getJogFactor() const {
     // FIXME: Sensitivity should be configurable separately?
     constexpr double jogSensitivity = 0.1; // Nudges during playback

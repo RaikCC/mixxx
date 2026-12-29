@@ -56,6 +56,14 @@ class BpmControl : public EngineControl {
     void setTargetBeatDistance(double beatDistance);
     void updateInstantaneousBpm(double instantaneousBpm);
     void resetSyncAdjustment();
+    /// Tells sync that this deck, or one it is in sync with, is about to be
+    /// put in an exact place relative to the other. From then on sync keeps
+    /// the two that way, as if they had been nudged there by hand, instead of
+    /// pulling them back to where they were nudged before. Engine thread,
+    /// before the decks are processed.
+    void keepAlignment() {
+        m_alignmentBuffers = kAlignmentBuffers;
+    }
     mixxx::Bpm updateLocalBpm();
     /// Updates the beat distance based on the current play position.
     /// This override is called on every engine callback to update the
@@ -192,6 +200,11 @@ class BpmControl : public EngineControl {
     // used in the engine thread only
     double m_dSyncInstantaneousBpm;
     double m_dLastSyncAdjustment;
+    /// Counts down the buffers after keepAlignment(). In the first the beat
+    /// distances are still those from before the jump, from the second on they
+    /// show how the decks were lined up.
+    static constexpr int kAlignmentBuffers = 2;
+    int m_alignmentBuffers{0};
 
     // m_pBeats is written from an engine worker thread
     mixxx::BeatsPointer m_pBeats;

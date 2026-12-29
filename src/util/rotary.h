@@ -1,5 +1,6 @@
 #pragma once
 
+#include <algorithm>
 #include <vector>
 
 #include "util/assert.h"
@@ -17,6 +18,10 @@ class Rotary {
     };
     // Low pass filtered rotary event
     double filter(double value);
+    /// Forgets all events, the filter is at rest.
+    void clear() {
+        std::fill(m_filterHistory.begin(), m_filterHistory.end(), 0.0);
+    }
 
   private:
     index_type nextIndex(index_type) const;

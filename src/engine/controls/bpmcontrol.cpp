@@ -555,6 +555,16 @@ double BpmControl::calcSyncAdjustment(bool userTweakingSync) {
         m_dLastSyncAdjustment = 1.0;
     }
 
+    if (m_alignmentBuffers == kAlignmentBuffers) {
+        // The deck jumps with this buffer: the distances mean nothing yet.
+        m_dLastSyncAdjustment = 1.0;
+        return 1.0;
+    }
+    if (m_alignmentBuffers > 0) {
+        // Now they do. Taken over like the result of nudging.
+        userTweakingSync = true;
+    }
+
     // Either shortest distance is directly to the leader or backwards.
 
     // TODO(rryan): This is kind of backwards because we are measuring distance
@@ -1267,6 +1277,10 @@ mixxx::Bpm BpmControl::updateLocalBpm() {
 }
 
 double BpmControl::updateBeatDistance() {
+    // Once at the end of every buffer.
+    if (m_alignmentBuffers > 0) {
+        --m_alignmentBuffers;
+    }
     return updateBeatDistance(frameInfo().currentPosition);
 }
 

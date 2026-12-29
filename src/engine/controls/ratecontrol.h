@@ -41,6 +41,10 @@ public:
 
   void setBpmControl(BpmControl* bpmcontrol);
 
+  /// Ends a nudge on the jog wheel at once. Otherwise it fades out over the
+  /// length of m_pJogFilter. Engine thread.
+  void endNudge();
+
   // Returns the current engine rate.  "reportScratching" is used to tell
   // the caller that the user is currently scratching, and this is used to
   // disable keylock.

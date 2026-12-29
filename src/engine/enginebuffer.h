@@ -262,6 +262,14 @@ class EngineBuffer : public EngineObject {
     void seekExactAndPlayMutedUntil(mixxx::audio::FramePos position,
             mixxx::audio::FramePos audibleFrom);
 
+    /// See PhraseControl::processAlignRequest() and
+    /// BpmControl::keepAlignment(). Engine thread, before the decks are
+    /// processed.
+    void processAlignRequest();
+    void keepAlignment();
+    /// See RateControl::endNudge(). Engine thread.
+    void endNudge();
+
     // A single programmed jump, see LoopingControl::setProgramJump().
     // Engine thread, between two callbacks.
     void setProgramJump(mixxx::audio::FramePos trigger, mixxx::audio::FramePos target);

@@ -1,6 +1,9 @@
 #include <QTest>
 #include <gtest/gtest.h>
 
+#include <atomic>
+#include <thread>
+
 #include "control/controlobject.h"
 #include "control/pollingcontrolproxy.h"
 #include "engine/controls/phrasecontrol.h"
@@ -467,6 +470,185 @@ TEST_F(PhraseAlignTest, ADeckIsNotLinedUpAgainstItself) {
     ControlObject::set(ConfigKey(m_sGroup1, "phrase_align"),
             FramePos(64 * m_beat1).toEngineSamplePos());
     ProcessBuffer();
+
+    EXPECT_NEAR(5 * m_beat1, position(m_pChannel1).value(), 1.0);
+}
+
+// --- hotcue_align: two hotcues on top of each other ---
+
+class HotcueAlignTest : public PhraseControlTest {
+  protected:
+    /// Puts the point `own` of deck 1 on the point `other` of deck 2.
+    void alignDeck1(FramePos own, FramePos other) {
+        ControlObject::set(ConfigKey(m_sGroup1, "phrase_align_deck"), 2.0);
+        ControlObject::set(ConfigKey(m_sGroup1, "phrase_align_end"),
+                other.toEngineSamplePos());
+        ControlObject::set(ConfigKey(m_sGroup1, "hotcue_align"), own.toEngineSamplePos());
+        ProcessBuffer();
+    }
+};
+
+TEST_F(HotcueAlignTest, WorksLikeForPhrasesInFrontOfTheHotcue) {
+    // 12 beats of deck 2 are 6 s.
+    seek(m_pChannel2, FramePos(20 * m_beat2));
+    seek(m_pChannel1, FramePos(5 * m_beat1));
+
+    alignDeck1(FramePos(64 * m_beat1), FramePos(32 * m_beat2));
+
+    const double sampleRate = m_pTrack1->getSampleRate().value();
+    EXPECT_NEAR(64 * m_beat1 - 6.0 * sampleRate, position(m_pChannel1).value(), 1.0);
+    EXPECT_NEAR(20 * m_beat2, position(m_pChannel2).value(), 1.0);
+    EXPECT_DOUBLE_EQ(0.0, ControlObject::get(ConfigKey(m_sGroup1, "play")));
+}
+
+TEST_F(HotcueAlignTest, BehindTheHotcueTheDeckGoesAsFarBehindItsOwn) {
+    // Deck 2 passed its hotcue 8 beats ago, 4 s. At their speeds that is
+    // 3.2 s of real time, in which deck 1 covers 2.56 s of its track.
+    ControlObject::set(ConfigKey(m_sGroup1, "rate_ratio"), 0.8);
+    ControlObject::set(ConfigKey(m_sGroup2, "rate_ratio"), 1.25);
+    ProcessBuffer();
+    seek(m_pChannel2, FramePos(40 * m_beat2));
+    seek(m_pChannel1, FramePos(5 * m_beat1));
+
+    alignDeck1(FramePos(64 * m_beat1), FramePos(32 * m_beat2));
+
+    const double sampleRate = m_pTrack1->getSampleRate().value();
+    EXPECT_NEAR(64 * m_beat1 + 2.56 * sampleRate, position(m_pChannel1).value(), 1.0);
+}
+
+TEST_F(HotcueAlignTest, StartsTheDeckAndStaysExactWithQuantize) {
+    ControlObject::set(ConfigKey(m_sGroup1, "quantize"), 1.0);
+    ControlObject::set(ConfigKey(m_sGroup2, "quantize"), 1.0);
+    // Off the beat, so a phase correction would be visible.
+    seek(m_pChannel2, FramePos(40.3 * m_beat2));
+    seek(m_pChannel1, FramePos(10.1 * m_beat1));
+    ControlObject::set(ConfigKey(m_sGroup2, "play"), 1.0);
+    ProcessBuffer();
+    ProcessBuffer();
+    ASSERT_DOUBLE_EQ(0.0, ControlObject::get(ConfigKey(m_sGroup1, "play")));
+
+    alignDeck1(FramePos(64 * m_beat1), FramePos(32 * m_beat2));
+    ProcessBuffer();
+
+    ASSERT_DOUBLE_EQ(1.0, ControlObject::get(ConfigKey(m_sGroup1, "play")));
+    const double sampleRate = m_pTrack1->getSampleRate().value();
+    const double seconds1 = (position(m_pChannel1).value() - 64 * m_beat1) / sampleRate;
+    const double seconds2 = (position(m_pChannel2).value() - 32 * m_beat2) / sampleRate;
+    EXPECT_GT(seconds2, 0.0);
+    EXPECT_NEAR(seconds2, seconds1, 0.001);
+}
+
+// The click comes on the GUI thread while the engine is at work. However the
+// two meet, the decks have to be lined up exactly and not a buffer apart.
+TEST_F(HotcueAlignTest, IsExactWhateverTheEngineIsDoing) {
+    const double sampleRate = m_pTrack1->getSampleRate().value();
+    ControlObject::set(ConfigKey(m_sGroup2, "play"), 1.0);
+    seek(m_pChannel2, FramePos(40 * m_beat2));
+    int misses = 0;
+    for (int i = 0; i < 60; ++i) {
+        // Also starts the deck in every other round.
+        ControlObject::set(ConfigKey(m_sGroup1, "play"), i % 2 ? 1.0 : 0.0);
+        seek(m_pChannel1, FramePos((5 + i) * m_beat1));
+        std::atomic<bool> stop{false};
+        std::thread engine([&]() {
+            while (!stop.load()) {
+                m_pEngineMixer->process(kProcessBufferSize);
+            }
+        });
+        QTest::qSleep(1);
+        ControlObject::set(ConfigKey(m_sGroup1, "phrase_align_deck"), 2.0);
+        ControlObject::set(ConfigKey(m_sGroup1, "phrase_align_end"),
+                FramePos(32 * m_beat2).toEngineSamplePos());
+        ControlObject::set(ConfigKey(m_sGroup1, "hotcue_align"),
+                FramePos(64 * m_beat1).toEngineSamplePos());
+        QTest::qSleep(2);
+        stop.store(true);
+        engine.join();
+        ProcessBuffer();
+        const double seconds1 = (position(m_pChannel1).value() - 64 * m_beat1) / sampleRate;
+        const double seconds2 = (position(m_pChannel2).value() - 32 * m_beat2) / sampleRate;
+        if (std::abs(seconds1 - seconds2) > 0.0005) {
+            ++misses;
+        }
+    }
+    EXPECT_EQ(0, misses);
+}
+
+// Sync remembers how far a deck was nudged and keeps it there. An alignment
+// has to replace that, whichever deck was nudged.
+TEST_F(HotcueAlignTest, SyncKeepsTheAlignmentAfterNudging) {
+    const double sampleRate = m_pTrack1->getSampleRate().value();
+    for (const QString& group : {m_sGroup1, m_sGroup2}) {
+        ControlObject::set(ConfigKey(group, "quantize"), 1.0);
+        ControlObject::set(ConfigKey(group, "sync_enabled"), 1.0);
+    }
+    ProcessBuffer();
+    seek(m_pChannel2, FramePos(40 * m_beat2));
+    seek(m_pChannel1, FramePos(5 * m_beat1));
+    ControlObject::set(ConfigKey(m_sGroup2, "play"), 1.0);
+    ControlObject::set(ConfigKey(m_sGroup1, "play"), 1.0);
+    for (int i = 0; i < 20; ++i) {
+        ProcessBuffer();
+    }
+    const auto secondsApart = [&]() {
+        const double rate1 = ControlObject::get(ConfigKey(m_sGroup1, "rate_ratio"));
+        const double rate2 = ControlObject::get(ConfigKey(m_sGroup2, "rate_ratio"));
+        return (position(m_pChannel1).value() - 64 * m_beat1) / (sampleRate * rate1) -
+                (position(m_pChannel2).value() - 32 * m_beat2) / (sampleRate * rate2);
+    };
+    // Also right after the nudge, while the effect of the jog wheel is still
+    // fading out.
+    for (int i = 0; i < 4; ++i) {
+        const QString& nudged = i % 2 ? m_sGroup1 : m_sGroup2;
+        for (int buffer = 0; buffer < 100; ++buffer) {
+            ControlObject::set(ConfigKey(nudged, "jog"), 6.0);
+            ProcessBuffer();
+        }
+        for (int buffer = 0; buffer < (i < 2 ? 50 : 0); ++buffer) {
+            ProcessBuffer();
+        }
+        alignDeck1(FramePos(64 * m_beat1), FramePos(32 * m_beat2));
+        for (int buffer = 0; buffer < 400; ++buffer) {
+            ProcessBuffer();
+        }
+        EXPECT_NEAR(0.0, secondsApart(), 0.0005) << nudged.toStdString() << " " << i;
+    }
+}
+
+// With sync on, too, the hotcues count and not the beats.
+TEST_F(HotcueAlignTest, SyncKeepsHotcuesThatAreNotOnABeat) {
+    const double sampleRate = m_pTrack1->getSampleRate().value();
+    for (const QString& group : {m_sGroup1, m_sGroup2}) {
+        ControlObject::set(ConfigKey(group, "quantize"), 1.0);
+        ControlObject::set(ConfigKey(group, "sync_enabled"), 1.0);
+    }
+    ProcessBuffer();
+    seek(m_pChannel2, FramePos(40 * m_beat2));
+    ControlObject::set(ConfigKey(m_sGroup2, "play"), 1.0);
+    ProcessBuffer();
+    const FramePos own(64.4 * m_beat1);
+    alignDeck1(own, FramePos(32 * m_beat2));
+    for (int i = 0; i < 400; ++i) {
+        ProcessBuffer();
+    }
+    const double rate1 = ControlObject::get(ConfigKey(m_sGroup1, "rate_ratio"));
+    const double rate2 = ControlObject::get(ConfigKey(m_sGroup2, "rate_ratio"));
+    ASSERT_DOUBLE_EQ(1.0, ControlObject::get(ConfigKey(m_sGroup1, "play")));
+    EXPECT_NEAR((position(m_pChannel2).value() - 32 * m_beat2) / (sampleRate * rate2),
+            (position(m_pChannel1) - own) / (sampleRate * rate1),
+            0.0005);
+}
+
+TEST_F(HotcueAlignTest, NothingHappensIfTheTrackWouldBeOver) {
+    const FramePos trackEnd = FramePos::fromEngineSamplePos(
+            ControlObject::get(ConfigKey(m_sGroup1, "track_samples")));
+    ASSERT_GT(trackEnd.value(), 10 * m_beat1);
+    // Deck 2 is 30 beats behind its hotcue, the one of deck 1 is 2 beats in
+    // front of the end of its track.
+    seek(m_pChannel2, FramePos(40 * m_beat2));
+    seek(m_pChannel1, FramePos(5 * m_beat1));
+
+    alignDeck1(trackEnd - 2 * m_beat1, FramePos(10 * m_beat2));
 
     EXPECT_NEAR(5 * m_beat1, position(m_pChannel1).value(), 1.0);
 }

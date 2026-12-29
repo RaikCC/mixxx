@@ -340,6 +340,15 @@ audio::FramePos phrasePreAlignPosition(audio::FramePos ownTarget,
         audio::FramePos otherBoundary,
         double otherFramesPerSecond);
 
+/// The same for two points that are to lie on top of each other, like two
+/// hotcues: also if the other deck has passed its point already. Then this
+/// deck is placed just as many seconds behind its own.
+audio::FramePos alignedPosition(audio::FramePos ownPoint,
+        double ownFramesPerSecond,
+        audio::FramePos otherPosition,
+        audio::FramePos otherPoint,
+        double otherFramesPerSecond);
+
 /// Lining up the phrases of two decks in time.
 ///
 /// Everything here is measured in seconds of real time from "now": a deck at

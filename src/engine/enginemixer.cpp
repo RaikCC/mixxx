@@ -524,6 +524,14 @@ void EngineMixer::process(const std::size_t bufferSize) {
         m_pEngineEffectsManager->onCallbackStart();
     }
 
+    // Lining a deck up against another one needs the positions of both at the
+    // same moment, and the deck to be there from that moment on.
+    for (const auto& pChannelInfo : m_channels) {
+        if (EngineBuffer* pEngineBuffer = pChannelInfo->m_pChannel->getEngineBuffer()) {
+            pEngineBuffer->processAlignRequest();
+        }
+    }
+
     // Programmed jumps between phrases look at where the decks are and move
     // them, so they come before the decks are processed - and on this thread
     // alone, the decks may be processed in parallel afterwards.

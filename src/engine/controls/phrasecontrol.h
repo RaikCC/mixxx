@@ -3,8 +3,10 @@
 #include <QElapsedTimer>
 #include <QTimer>
 #include <array>
+#include <atomic>
 #include <memory>
 
+#include "control/controlvalue.h"
 #include "engine/controls/enginecontrol.h"
 #include "preferences/usersettings.h"
 #include "track/phrase.h"
@@ -93,6 +95,10 @@ class PhraseControl : public EngineControl {
     static constexpr int kMaxProgramTargets = 4;
     void programSetTargets(const double* pPositions, int count);
 
+    /// Carries out the last alignment that was asked for, if any. Engine
+    /// thread, before the decks are processed.
+    void processAlignRequest();
+
     void hintReader(gsl::not_null<HintVector*> pHintList) override;
 
     void process(const double rate,
@@ -135,6 +141,13 @@ class PhraseControl : public EngineControl {
     /// Nothing happens if the other deck has passed its position already.
     void slotAlign(double enginePosition);
 
+    /// `hotcue_align`: the same for two hotcues, with the same two controls set
+    /// before. Here it does not matter whether the other deck has passed its
+    /// hotcue: then this deck goes just as far behind its own, and the two play
+    /// as if they had been lined up in time. Nothing happens if this track is
+    /// over by then.
+    void slotHotcueAlign(double enginePosition);
+
     /// `phrase_next` and `phrase_previous`: the deck jumps to the start of
     /// the next phrase, or back to the start of the phrase it is in (in a gap:
     /// of the one in front of it). The same seek as `phrase_goto`.
@@ -152,24 +165,58 @@ class PhraseControl : public EngineControl {
   private:
     /// This deck and how fast it plays, for mixxx::PhraseAlignment.
     static mixxx::PhraseAlignment::Deck alignmentDeck(EngineBuffer* pBuffer);
-    void snapTo(const mixxx::PhraseAlignment::Deck& own,
-            const mixxx::PhraseAlignment::Deck& other,
-            const mixxx::PhraseAlignment::Match& match);
 
     /// The phrase of this deck at the given engine sample position, or null.
     PhrasePointer phraseAtEnginePosition(double enginePosition);
 
+    /// Whether a deck can be lined up against a point it has passed.
+    enum class PassedPoint {
+        Ignore,
+        Allow,
+    };
+
+    /// The effect of the jog wheel fades out over more than a second. What is
+    /// left of it would move the deck off the place it was just put. Only while
+    /// a deck is being nudged on purpose, by the snap, it is left alone.
+    enum class AfterNudge {
+        End,
+        FadeOut,
+    };
+
     /// Moves this deck to where it has to be to reach `ownTarget` at the
     /// moment the deck of `pOtherBuffer` reaches `otherBoundary`.
+    ///
+    /// Not at once: the engine works it out at the start of the next buffer,
+    /// see processAlignRequest(). Here, on the GUI thread, a buffer may be
+    /// processed at any time between looking where the other deck is and moving
+    /// this one, and then this deck would end up one buffer off.
     void alignTo(EngineBuffer* pOtherBuffer,
             mixxx::audio::FramePos otherBoundary,
-            mixxx::audio::FramePos ownTarget);
+            mixxx::audio::FramePos ownTarget,
+            PassedPoint passedPoint = PassedPoint::Ignore,
+            AfterNudge afterNudge = AfterNudge::End);
+
+    /// What `phrase_align` and `hotcue_align` have in common: the other deck
+    /// and its position come from `phrase_align_deck` and `phrase_align_end`.
+    void alignToPicked(double enginePosition, PassedPoint passedPoint);
+
+    struct AlignRequest {
+        EngineBuffer* pOtherBuffer{nullptr};
+        mixxx::audio::FramePos otherBoundary;
+        mixxx::audio::FramePos ownTarget;
+        double otherSampleRate{0.0};
+        PassedPoint passedPoint{PassedPoint::Ignore};
+        AfterNudge afterNudge{AfterNudge::End};
+    };
+    ControlValueAtomic<AlignRequest> m_alignRequest;
+    std::atomic<bool> m_bAlignRequested{false};
 
     void stepPhrase(int direction);
 
     std::unique_ptr<ControlObject> m_pCOPreAlign;
     std::unique_ptr<ControlObject> m_pCOGoto;
     std::unique_ptr<ControlObject> m_pCOAlign;
+    std::unique_ptr<ControlObject> m_pCOHotcueAlign;
     std::unique_ptr<ControlObject> m_pCOAlignDeck;
     std::unique_ptr<ControlObject> m_pCOAlignEnd;
     std::unique_ptr<ControlObject> m_pCONext;

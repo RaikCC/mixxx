@@ -775,6 +775,18 @@ void EngineBuffer::seekExactAndPlay(mixxx::audio::FramePos position) {
     m_playButton->setAndConfirm(verifiedPlay ? 1.0 : 0.0);
 }
 
+void EngineBuffer::processAlignRequest() {
+    m_pPhraseControl->processAlignRequest();
+}
+
+void EngineBuffer::keepAlignment() {
+    m_pBpmControl->keepAlignment();
+}
+
+void EngineBuffer::endNudge() {
+    m_pRateControl->endNudge();
+}
+
 void EngineBuffer::seekExactAndPlayMutedUntil(mixxx::audio::FramePos position,
         mixxx::audio::FramePos audibleFrom) {
     DEBUG_ASSERT(audibleFrom.isValid());
