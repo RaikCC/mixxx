@@ -275,6 +275,10 @@ class EngineBuffer : public EngineObject {
     void setProgramJump(mixxx::audio::FramePos trigger, mixxx::audio::FramePos target);
     void clearProgramJump();
     bool takeProgramJumpTaken();
+    /// See LoopingControl::setProgramSeek().
+    void setProgramSeek(mixxx::audio::FramePos landing, mixxx::audio::FramePos target);
+    /// Whether a loop is active, and if so where it lies.
+    bool getActiveLoop(mixxx::audio::FramePos* pStart, mixxx::audio::FramePos* pEnd) const;
 
     /// See ReadAheadManager::cacheMissTotal(). For tests.
     int cacheMissTotal() const;

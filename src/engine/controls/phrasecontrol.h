@@ -8,6 +8,7 @@
 
 #include "control/controlvalue.h"
 #include "engine/controls/enginecontrol.h"
+#include "engine/programjumploop.h"
 #include "preferences/usersettings.h"
 #include "track/phrase.h"
 
@@ -55,7 +56,11 @@ class PhraseControl : public EngineControl {
         /// engine has processed a buffer with it.
         bool scratching{false};
         bool reverse{false};
+        /// A loop is active, from `loopStart` to `loopEnd` - on the deck or
+        /// somewhere else in the track.
         bool loopEnabled{false};
+        double loopStart{0.0};
+        double loopEnd{0.0};
         /// Changes with every jump. Not with the small corrections that
         /// line up beats, nor when slip mode puts the deck where it would
         /// have played to anyway.
@@ -71,17 +76,26 @@ class PhraseControl : public EngineControl {
             return quietFrom <= position && point > quietFrom &&
                     point <= quietFrom + quietLength;
         }
+
+        /// Whether the active loop keeps the deck from playing over `point`:
+        /// it has the deck, or will catch it before.
+        bool isHeldByLoop(double from, double point) const {
+            return loopEnabled &&
+                    !ProgramJumpLoop::reachesTrigger(from, point, loopStart, loopEnd);
+        }
     };
     ProgramTransport programTransport(double engineSampleRate);
     /// Jumps exactly to `position` (in frames) and starts the deck if it is
-    /// not playing, without lining anything up.
-    void programJump(double position);
+    /// not playing, without lining anything up. `position` is a moment off
+    /// the `target` the jump is about; what becomes of an active loop depends
+    /// on the target.
+    void programJump(double position, double target);
     /// The same for a deck that stands still, and it stays silent until it
-    /// has played up to `audibleFrom`, a moment behind `position`.
+    /// has played up to the target `audibleFrom`, a moment behind `position`.
     void programStartMuted(double position, double audibleFrom);
     /// Arms a single seamless jump: when the deck, playing forward, reaches
     /// `trigger`, it continues at `target` like at the end of a loop. Not
-    /// taken while a loop is active.
+    /// taken while the deck is in a loop.
     void programArmJump(double trigger, double target);
     void programDisarmJump();
     /// True once after the armed jump was taken.
@@ -225,7 +239,6 @@ class PhraseControl : public EngineControl {
     mixxx::audio::FramePos m_lastStepTarget;
     QElapsedTimer m_lastStepTimer;
     std::unique_ptr<ControlProxy> m_pPlay;
-    std::unique_ptr<ControlProxy> m_pLoopEnabled;
     std::unique_ptr<ControlProxy> m_pSlipEnabled;
     /// Slip mode at the end of the last buffer.
     bool m_bSlipWasEnabled{false};

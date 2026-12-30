@@ -75,6 +75,41 @@ class PhraseProgramTest : public SawtoothEngineTest {
         ASSERT_GE(position(m_pChannel1), point);
     }
 
+    /// For tests that try several things in a row: stops both decks, switches
+    /// their loops off and puts deck 1 to `position`.
+    void startOver(double position) {
+        for (const QString& group : {m_sGroup1, m_sGroup2}) {
+            ControlObject::set(ConfigKey(group, "play"), 0.0);
+            ControlObject::set(ConfigKey(group, "loop_enabled"), 0.0);
+        }
+        ProcessBuffer();
+        seek(m_pChannel1, position);
+    }
+
+    void setLoop(EngineDeck* pChannel, double start, double end) {
+        pChannel->getEngineBuffer()->setLoop(FramePos(start), FramePos(end), true);
+        ASSERT_TRUE(isLooping(pChannel->getGroup()));
+    }
+
+    bool isLooping(const QString& group) {
+        return ControlObject::get(ConfigKey(group, "loop_enabled")) > 0.0;
+    }
+
+    /// Plays for a time and remembers how long that was in whole buffers.
+    void playSeconds(double seconds) {
+        const double bufferSeconds = kProcessBufferSize / 2 / m_sampleRate;
+        const int buffers = static_cast<int>(seconds / bufferSeconds);
+        for (int i = 0; i < buffers; ++i) {
+            ProcessBuffer();
+        }
+        m_playedSeconds = buffers * bufferSeconds;
+    }
+
+    double playedSeconds() const {
+        return m_playedSeconds;
+    }
+
+    double m_playedSeconds{0.0};
     quint32 m_lastId{0};
 };
 
@@ -423,7 +458,7 @@ TEST_F(PhraseProgramTest, OnePassOverAnEndFiresOneStep) {
     EXPECT_GT(position(m_pChannel2), frames(48.0));
 }
 
-TEST_F(PhraseProgramTest, NothingFiresWhileALoopIsActive) {
+TEST_F(PhraseProgramTest, NothingFiresWhileTheTriggerDeckPlaysInALoop) {
     const double end = frames(30.0);
     seek(m_pChannel1, end - runUp());
     addStep(kDeck1, end, kDeck2, frames(40.0));
@@ -444,6 +479,305 @@ TEST_F(PhraseProgramTest, NothingFiresWhileALoopIsActive) {
     playDeck1Past(end + frames(0.1));
     EXPECT_EQ(0, stepCount());
     EXPECT_TRUE(isPlaying(m_sGroup2));
+}
+
+// --- an active loop on the deck ---
+// A loop keeps the deck it has caught, but it does not keep the deck from
+// jumping before that. Where the jump may go is decided like for a hotcue.
+
+TEST_F(PhraseProgramTest, ADeckInALoopDoesNotJump) {
+    // The deck itself would jump: out of the loop, or to a place inside it.
+    for (const double target : {frames(40.0), frames(29.5)}) {
+        const double end = frames(30.0);
+        startOver(end - runUp());
+        const quint32 id = addStep(kDeck1, end, kDeck1, target);
+        setLoop(m_pChannel1, end - frames(1.0), end + frames(1.0));
+        play(m_sGroup1);
+        playSeconds(2.5);
+        EXPECT_EQ(1, stepCount());
+        EXPECT_TRUE(isLooping(m_sGroup1));
+        EXPECT_GE(position(m_pChannel1), end - frames(1.0));
+        EXPECT_LE(position(m_pChannel1), end + frames(1.0));
+        PhraseProgram::instance().removeStep(id);
+        ProcessBuffer();
+    }
+}
+
+TEST_F(PhraseProgramTest, JumpToAPlaceInFrontOfALoop) {
+    const double end = frames(30.0);
+    const double start = frames(20.0);
+    seek(m_pChannel1, end - runUp());
+    addStep(kDeck1, end, kDeck1, start);
+    setLoop(m_pChannel1, frames(35.0), frames(36.0));
+    play(m_sGroup1);
+    playSeconds(1.0);
+    EXPECT_EQ(0, stepCount());
+    // On time, as without a loop.
+    EXPECT_NEAR(start + frames(playedSeconds()) - runUp(), position(m_pChannel1), 2.0);
+    // The loop is still ahead and catches the deck when it gets there.
+    EXPECT_TRUE(isLooping(m_sGroup1));
+    seek(m_pChannel1, frames(34.8));
+    playSeconds(2.0);
+    EXPECT_GE(position(m_pChannel1), frames(35.0));
+    EXPECT_LE(position(m_pChannel1), frames(36.0));
+}
+
+TEST_F(PhraseProgramTest, JumpIntoALoop) {
+    // To the start of the loop and into the middle of it.
+    for (const double start : {frames(40.0), frames(40.5)}) {
+        const double end = frames(30.0);
+        startOver(end - runUp());
+        addStep(kDeck1, end, kDeck1, start);
+        setLoop(m_pChannel1, frames(40.0), frames(41.0));
+        play(m_sGroup1);
+        playSeconds(1.0);
+        EXPECT_EQ(0, stepCount());
+        EXPECT_NEAR(start + frames(playedSeconds()) - runUp(), position(m_pChannel1), 2.0);
+        playSeconds(2.0);
+        EXPECT_TRUE(isLooping(m_sGroup1));
+        EXPECT_GE(position(m_pChannel1), frames(40.0));
+        EXPECT_LE(position(m_pChannel1), frames(41.0));
+    }
+}
+
+TEST_F(PhraseProgramTest, JumpToAPlaceBehindALoopTurnsTheLoopOff) {
+    // Well behind it, and to where it ends: a phrase that follows a looped
+    // one. This is what a jump to a hotcue there does, too.
+    for (const double start : {frames(40.0), frames(36.0)}) {
+        setLoop(m_pChannel2, frames(35.0), frames(36.0));
+        seek(m_pChannel2, frames(30.0));
+        ASSERT_TRUE(isLooping(m_sGroup2));
+        seek(m_pChannel2, start);
+        EXPECT_FALSE(isLooping(m_sGroup2));
+
+        const double end = frames(30.0);
+        startOver(end - runUp());
+        addStep(kDeck1, end, kDeck1, start);
+        setLoop(m_pChannel1, frames(35.0), frames(36.0));
+        play(m_sGroup1);
+        playSeconds(1.0);
+        EXPECT_EQ(0, stepCount());
+        EXPECT_FALSE(isLooping(m_sGroup1));
+        EXPECT_NEAR(start + frames(playedSeconds()) - runUp(), position(m_pChannel1), 2.0);
+    }
+}
+
+TEST_F(PhraseProgramTest, ALoopThatStartsAtTheEndOfThePhrase) {
+    const double end = frames(30.0);
+    const double start = frames(20.0);
+    // The deck comes from in front of the loop: it jumps before the loop has
+    // it, and the loop stays on. The edges come from different places, so
+    // they may differ by a rounding error.
+    for (const double error : {0.0, -0.4, 0.4}) {
+        startOver(end - runUp());
+        addStep(kDeck1, end, kDeck1, start);
+        setLoop(m_pChannel1, end + error, frames(30.5));
+        play(m_sGroup1);
+        playSeconds(1.0);
+        EXPECT_EQ(0, stepCount()) << error;
+        EXPECT_TRUE(isLooping(m_sGroup1)) << error;
+        EXPECT_NEAR(start + frames(playedSeconds()) - runUp(), position(m_pChannel1), 2.0)
+                << error;
+    }
+    // The deck is in the loop: it comes back to the end of the phrase with
+    // every round, but it does not play over it.
+    for (const double error : {0.0, -0.4, 0.4}) {
+        seek(m_pChannel1, frames(30.3));
+        setLoop(m_pChannel1, end + error, frames(30.5));
+        const quint32 id = addStep(kDeck1, end, kDeck1, start);
+        playSeconds(2.0);
+        EXPECT_EQ(1, stepCount()) << error;
+        EXPECT_GE(position(m_pChannel1), end - 1.0) << error;
+        PhraseProgram::instance().removeStep(id);
+        ProcessBuffer();
+    }
+}
+
+TEST_F(PhraseProgramTest, PlayingRoundInALoopDoesNotFireTheEndOfThePhraseItRepeats) {
+    // Many rounds of a loop that ends where the phrase ends, with a length
+    // that is no whole number of frames and at an odd speed: the deck gets
+    // to all kinds of places around the end of the loop.
+    ControlObject::set(ConfigKey(m_sGroup1, "rate_ratio"), 1.037);
+    const double loopStart = 1323000.3;
+    const double end = loopStart + 1033.37;
+    seek(m_pChannel1, loopStart);
+    addStep(kDeck1, end, kDeck2, frames(40.0));
+    setLoop(m_pChannel1, loopStart, end);
+    play(m_sGroup1);
+    for (int i = 0; i < 4000; ++i) {
+        ProcessBuffer();
+        ASSERT_EQ(1, stepCount()) << "after " << i << " buffers";
+    }
+    EXPECT_FALSE(isPlaying(m_sGroup2));
+    EXPECT_TRUE(isLooping(m_sGroup1));
+}
+
+TEST_F(PhraseProgramTest, RoundingErrorsDoNotPullTheDeckIntoTheLoopItLeavesBehind) {
+    // The target is where the loop ends, but a hair in front of it.
+    const double end = frames(30.0);
+    const double start = frames(36.0) - 0.4;
+    seek(m_pChannel1, end - runUp());
+    addStep(kDeck1, end, kDeck1, start);
+    setLoop(m_pChannel1, frames(35.0), frames(36.0));
+    play(m_sGroup1);
+    playSeconds(1.0);
+    EXPECT_EQ(0, stepCount());
+    EXPECT_FALSE(isLooping(m_sGroup1));
+    EXPECT_NEAR(start + frames(playedSeconds()) - runUp(), position(m_pChannel1), 2.0);
+}
+
+TEST_F(PhraseProgramTest, AnEndBehindTheLoopIsNotReached) {
+    seek(m_pChannel1, frames(29.0));
+    addStep(kDeck1, frames(31.0), kDeck1, frames(20.0));
+    setLoop(m_pChannel1, frames(29.5), frames(30.5));
+    play(m_sGroup1);
+    playSeconds(4.0);
+    EXPECT_EQ(1, stepCount());
+    EXPECT_TRUE(isLooping(m_sGroup1));
+}
+
+TEST_F(PhraseProgramTest, ALoopTheDeckHasLeftBehind) {
+    // Switched on without a jump while the deck is behind it. The deck jumps
+    // back in front of it and is then caught.
+    const double end = frames(30.0);
+    setLoop(m_pChannel1, frames(20.5), frames(21.0));
+    seek(m_pChannel1, end - runUp());
+    ControlObject::set(ConfigKey(m_sGroup1, "loop_enabled"), 1.0);
+    ProcessBuffer();
+    ASSERT_TRUE(isLooping(m_sGroup1));
+    addStep(kDeck1, end, kDeck1, frames(20.0));
+    play(m_sGroup1);
+    playSeconds(3.0);
+    EXPECT_EQ(0, stepCount());
+    EXPECT_TRUE(isLooping(m_sGroup1));
+    EXPECT_GE(position(m_pChannel1), frames(20.5));
+    EXPECT_LE(position(m_pChannel1), frames(21.0));
+}
+
+TEST_F(PhraseProgramTest, Audio_TheJumpWithALoopAheadIsSeamless) {
+    // From the end of the phrase right in front of the loop to the place
+    // right behind it: the two places where the loop could interfere.
+    const qint64 start = 31 * kTrackSampleRate;
+    const qint64 end = 30 * kTrackSampleRate;
+    const int lead = static_cast<int>(runUp());
+    seek(m_pChannel1, static_cast<double>(end - lead));
+    addStep(kDeck1, static_cast<double>(end), kDeck1, static_cast<double>(start));
+    setLoop(m_pChannel1, static_cast<double>(end), static_cast<double>(start));
+    settle();
+    play(m_sGroup1);
+    record(100);
+    ASSERT_EQ(0, stepCount());
+    EXPECT_FALSE(isLooping(m_sGroup1));
+
+    const double gain = measureGain(4096, 16384, end - lead + 4096);
+    ASSERT_GT(gain, 0.05);
+    const int fade = kProcessBufferSize / 2;
+    EXPECT_LT(deviation(4096, lead - fade, end - lead + 4096, gain), 0.001);
+    EXPECT_LT(deviation(lead, lead + 16384, start, gain), 0.001);
+    EXPECT_GT(loudest(lead - fade, lead), 0.1 * gain);
+}
+
+TEST_F(PhraseProgramTest, AudioWithKeylock_TheJumpWithALoopAheadIsOnTime) {
+    // The time stretcher reads far ahead of what is heard, so the jump is
+    // decided while the deck is still well in front of the loop. The loop
+    // starts at the end of the phrase; the target is where it ends.
+    const qint64 start = 31 * kTrackSampleRate;
+    const qint64 end = 30 * kTrackSampleRate;
+    const int lead = static_cast<int>(runUp());
+    useKeylock(m_sGroup1);
+    seek(m_pChannel1, static_cast<double>(end - lead));
+    addStep(kDeck1, static_cast<double>(end), kDeck1, static_cast<double>(start));
+    setLoop(m_pChannel1, static_cast<double>(end), static_cast<double>(start));
+    settle();
+    play(m_sGroup1);
+    record(120);
+    ASSERT_EQ(0, stepCount());
+    EXPECT_FALSE(isLooping(m_sGroup1));
+    EXPECT_GT(position(m_pChannel1), static_cast<double>(start));
+
+    const int edgeBefore = lead - static_cast<int>(end % kSawPeriod);
+    EXPECT_NEAR(edgeBefore, steepestDrop(edgeBefore - 2000, edgeBefore + 2000), 40);
+    const int edgeAfter = lead + (kSawPeriod - static_cast<int>(start % kSawPeriod));
+    EXPECT_NEAR(edgeAfter, steepestDrop(edgeAfter - 2000, edgeAfter + 2000), 40);
+}
+
+TEST_F(PhraseProgramTest, WithKeylock_TheDeckStaysInALoopItJumpedInto) {
+    const double end = frames(30.0);
+    useKeylock(m_sGroup1);
+    seek(m_pChannel1, end - runUp());
+    // Twice into the looped phrase: the second step has to wait until the
+    // loop is off, although the loop ends where its phrase ends.
+    addStep(kDeck1, end, kDeck1, frames(40.0));
+    addStep(kDeck1, frames(41.0), kDeck1, frames(20.0));
+    setLoop(m_pChannel1, frames(40.0), frames(41.0));
+    settle();
+    play(m_sGroup1);
+    playSeconds(5.0);
+    EXPECT_EQ(1, stepCount());
+    EXPECT_TRUE(isLooping(m_sGroup1));
+    EXPECT_GE(position(m_pChannel1), frames(40.0));
+    EXPECT_LE(position(m_pChannel1), frames(41.0));
+
+    ControlObject::set(ConfigKey(m_sGroup1, "loop_enabled"), 0.0);
+    playSeconds(1.5);
+    EXPECT_EQ(0, stepCount());
+    EXPECT_GE(position(m_pChannel1), frames(20.0));
+    EXPECT_LE(position(m_pChannel1), frames(22.0));
+}
+
+TEST_F(PhraseProgramTest, ALoopAheadOnTheTriggerDeckDoesNotKeepTheOtherDeckWaiting) {
+    const double end = frames(30.0);
+    const double start = frames(40.0);
+    // Also a loop that starts right there.
+    for (const double loopStart : {frames(35.0), end}) {
+        startOver(end - runUp());
+        addStep(kDeck1, end, kDeck2, start);
+        setLoop(m_pChannel1, loopStart, loopStart + frames(4.0));
+        play(m_sGroup1);
+        playDeck1Past(end + frames(0.2));
+        EXPECT_EQ(0, stepCount());
+        EXPECT_TRUE(isPlaying(m_sGroup2));
+        EXPECT_NEAR(position(m_pChannel1) - end, position(m_pChannel2) - start, 2.0);
+        EXPECT_TRUE(isLooping(m_sGroup1));
+    }
+}
+
+TEST_F(PhraseProgramTest, ATargetDeckLeavesItsLoopForThePhraseBehindIt) {
+    // The phrase starts where the loop ends. The deck is put there a moment
+    // early, which is still inside the loop.
+    for (const bool playing : {true, false}) {
+        const double end = frames(30.0);
+        const double start = frames(10.5);
+        startOver(end - runUp());
+        seek(m_pChannel2, frames(10.0));
+        addStep(kDeck1, end, kDeck2, start);
+        setLoop(m_pChannel2, frames(10.0), start);
+        ControlObject::set(ConfigKey(m_sGroup2, "play"), playing ? 1.0 : 0.0);
+        play(m_sGroup1);
+        playDeck1Past(end + frames(0.2));
+        EXPECT_EQ(0, stepCount());
+        EXPECT_FALSE(isLooping(m_sGroup2)) << playing;
+        EXPECT_NEAR(position(m_pChannel1) - end, position(m_pChannel2) - start, 2.0) << playing;
+    }
+}
+
+TEST_F(PhraseProgramTest, ATargetDeckStartsItsLoopFromTheFront) {
+    // To the start of the loop the deck is in or in front of. The deck is put
+    // there a moment early, which is outside of the loop.
+    for (const bool playing : {true, false}) {
+        const double end = frames(30.0);
+        const double start = frames(10.0);
+        startOver(end - runUp());
+        seek(m_pChannel2, frames(10.2));
+        addStep(kDeck1, end, kDeck2, start);
+        setLoop(m_pChannel2, start, frames(10.5));
+        ControlObject::set(ConfigKey(m_sGroup2, "play"), playing ? 1.0 : 0.0);
+        play(m_sGroup1);
+        playDeck1Past(end + frames(0.2));
+        EXPECT_EQ(0, stepCount());
+        EXPECT_TRUE(isLooping(m_sGroup2)) << playing;
+        EXPECT_NEAR(position(m_pChannel1) - end, position(m_pChannel2) - start, 2.0) << playing;
+    }
 }
 
 TEST_F(PhraseProgramTest, ScratchingOverTheEndDoesNotFire) {

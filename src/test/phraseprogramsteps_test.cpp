@@ -223,14 +223,30 @@ TEST_F(PhraseProgramStepsTest, ClearRemovesEverything) {
     EXPECT_EQ(0, PhraseProgram::instance().stepCountForTest());
 }
 
-TEST_F(PhraseProgramStepsTest, TheFirstStepIsNotArmedWhileItsDeckLoops) {
+TEST_F(PhraseProgramStepsTest, TheFirstStepIsNotArmedWhileALoopHoldsItsDeck) {
     EXPECT_FALSE(steps().isFirstArmed());
     steps().add(m_sGroup1, m_pTrack1, m_pA, m_sGroup2, m_pTrack2, m_pX);
+    ProcessBuffer();
     EXPECT_TRUE(steps().isFirstArmed());
-    m_pChannel1->getEngineBuffer()->setLoop(
-            FramePos(frames(29.0)), FramePos(frames(31.0)), true);
+    // The end of A is at 30 s, the deck is in front of it. A loop that
+    // catches the deck before it gets there:
+    EngineBuffer* pBuffer = m_pChannel1->getEngineBuffer();
+    pBuffer->setLoop(FramePos(frames(29.0)), FramePos(frames(31.0)), true);
     ASSERT_DOUBLE_EQ(1.0, ControlObject::get(ConfigKey(m_sGroup1, "loop_enabled")));
+    ProcessBuffer();
     EXPECT_FALSE(steps().isFirstArmed());
+    // A loop on the next phrase does not matter ...
+    pBuffer->setLoop(FramePos(frames(30.0)), FramePos(frames(40.0)), true);
+    ProcessBuffer();
+    EXPECT_TRUE(steps().isFirstArmed());
+    // ... until the deck is in it. The steps are looked at before the decks
+    // are processed, so it takes a buffer to see where the seek went.
+    seek(m_pChannel1, frames(32.0));
+    ProcessBuffer();
+    EXPECT_FALSE(steps().isFirstArmed());
+    ControlObject::set(ConfigKey(m_sGroup1, "loop_enabled"), 0.0);
+    ProcessBuffer();
+    EXPECT_TRUE(steps().isFirstArmed());
 }
 
 // Lining two phrases up (Ctrl + click on the strip) removes the steps that

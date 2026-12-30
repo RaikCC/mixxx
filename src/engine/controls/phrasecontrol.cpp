@@ -115,8 +115,6 @@ PhraseControl::PhraseControl(const QString& group, UserSettingsPointer pConfig)
             this,
             &PhraseControl::slotPrevious);
     m_pPlay = std::make_unique<ControlProxy>(group, "play", this);
-    m_pLoopEnabled = std::make_unique<ControlProxy>(
-            group, "loop_enabled", this, ControlFlag::NoAssertIfMissing);
     m_pSlipEnabled = std::make_unique<ControlProxy>(
             group, "slip_enabled", this, ControlFlag::NoAssertIfMissing);
     m_pScratch2Enable = std::make_unique<ControlProxy>(
@@ -205,7 +203,13 @@ PhraseControl::ProgramTransport PhraseControl::programTransport(double engineSam
     transport.scratching = pBuffer->getScratching() ||
             isOn(m_pScratch2Enable) || isOn(m_pScratchPositionEnable);
     transport.reverse = m_lastRate < 0.0 || isOn(m_pReverse);
-    transport.loopEnabled = isOn(m_pLoopEnabled);
+    mixxx::audio::FramePos loopStart;
+    mixxx::audio::FramePos loopEnd;
+    if (pBuffer->getActiveLoop(&loopStart, &loopEnd)) {
+        transport.loopEnabled = true;
+        transport.loopStart = loopStart.value();
+        transport.loopEnd = loopEnd.value();
+    }
     transport.seekSerial = m_seekSerial;
     transport.quietLength = kQuietZoneSeconds * info.sampleRate.value();
     // The place of the last jump only matters while the deck is near it.
@@ -217,11 +221,13 @@ PhraseControl::ProgramTransport PhraseControl::programTransport(double engineSam
     return transport;
 }
 
-void PhraseControl::programJump(double position) {
+void PhraseControl::programJump(double position, double target) {
     EngineBuffer* pBuffer = getEngineBuffer();
-    if (!pBuffer || !std::isfinite(position)) {
+    if (!pBuffer || !std::isfinite(position) || !std::isfinite(target)) {
         return;
     }
+    pBuffer->setProgramSeek(mixxx::audio::FramePos(position),
+            mixxx::audio::FramePos(target));
     pBuffer->seekExactAndPlay(mixxx::audio::FramePos(position));
 }
 
@@ -230,6 +236,8 @@ void PhraseControl::programStartMuted(double position, double audibleFrom) {
     if (!pBuffer || !std::isfinite(position) || !std::isfinite(audibleFrom)) {
         return;
     }
+    pBuffer->setProgramSeek(mixxx::audio::FramePos(position),
+            mixxx::audio::FramePos(audibleFrom));
     pBuffer->seekExactAndPlayMutedUntil(mixxx::audio::FramePos(position),
             mixxx::audio::FramePos(audibleFrom));
 }

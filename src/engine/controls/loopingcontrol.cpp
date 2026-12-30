@@ -8,6 +8,7 @@
 #include "engine/controls/enginecontrol.h"
 #include "engine/controls/ratecontrol.h"
 #include "engine/enginebuffer.h"
+#include "engine/programjumploop.h"
 #include "moc_loopingcontrol.cpp"
 #include "preferences/usersettings.h"
 #include "track/beatfollow.h"
@@ -466,6 +467,7 @@ mixxx::audio::FramePos LoopingControl::nextTrigger(bool reverse,
         mixxx::audio::FramePos currentPosition,
         mixxx::audio::FramePos* pTargetPosition) {
     *pTargetPosition = mixxx::audio::kInvalidFramePos;
+    m_programJumpOffered = mixxx::audio::kInvalidFramePos;
 
     LoopInfo loopInfo = m_loopInfo.getValue();
 
@@ -550,6 +552,23 @@ mixxx::audio::FramePos LoopingControl::nextTrigger(bool reverse,
                     return currentPosition;
                 }
             }
+            // A programmed jump comes first while the loop does not have the
+            // deck yet.
+            if (!reverse && m_programJumpTrigger.isValid() &&
+                    m_programJumpTarget.isValid() &&
+                    currentPosition <= m_programJumpTrigger &&
+                    ProgramJumpLoop::reachesTrigger(currentPosition.value(),
+                            m_programJumpTrigger.value(),
+                            loopInfo.startPosition.value(),
+                            loopInfo.endPosition.value())) {
+                // Not a rounding error behind the start of the loop: a deck
+                // that has read up to there would be in the loop.
+                m_programJumpOffered = currentPosition < loopInfo.startPosition
+                        ? math_min(m_programJumpTrigger, loopInfo.startPosition)
+                        : m_programJumpTrigger;
+                *pTargetPosition = m_programJumpTarget;
+                return m_programJumpOffered;
+            }
             if (reverse) {
                 *pTargetPosition = loopInfo.endPosition;
                 return loopInfo.startPosition;
@@ -580,13 +599,14 @@ mixxx::audio::FramePos LoopingControl::nextTrigger(bool reverse,
         }
     }
 
-    // A programmed jump, unless a loop is active: playing forward up to the
+    // A programmed jump without an active loop: playing forward up to the
     // trigger continues at the target.
     if (!m_bLoopingEnabled && !reverse && m_programJumpTrigger.isValid() &&
             m_programJumpTarget.isValid() &&
             currentPosition <= m_programJumpTrigger) {
+        m_programJumpOffered = m_programJumpTrigger;
         *pTargetPosition = m_programJumpTarget;
-        return m_programJumpTrigger;
+        return m_programJumpOffered;
     }
 
     // Return trigger if repeat is enabled
@@ -613,6 +633,7 @@ void LoopingControl::setProgramJump(mixxx::audio::FramePos trigger,
 void LoopingControl::clearProgramJump() {
     m_programJumpTrigger = mixxx::audio::kInvalidFramePos;
     m_programJumpTarget = mixxx::audio::kInvalidFramePos;
+    m_programJumpOffered = mixxx::audio::kInvalidFramePos;
 }
 
 bool LoopingControl::takeProgramJumpTaken() {
@@ -623,12 +644,31 @@ bool LoopingControl::takeProgramJumpTaken() {
 
 void LoopingControl::notifyTriggerReached(mixxx::audio::FramePos trigger,
         mixxx::audio::FramePos target) {
-    if (!m_bLoopingEnabled && m_programJumpTrigger.isValid() &&
-            trigger == m_programJumpTrigger && target == m_programJumpTarget) {
+    if (m_programJumpOffered.isValid() &&
+            trigger == m_programJumpOffered && target == m_programJumpTarget) {
         // Once only.
         clearProgramJump();
         m_bProgramJumpTaken = true;
+        if (m_bLoopingEnabled) {
+            // No seek, so notifySeek() is not called. The deck comes from
+            // outside the loop: jumping over it switches it off.
+            const LoopInfo loopInfo = m_loopInfo.getValue();
+            if (loopInfo.startPosition.isValid() && loopInfo.endPosition.isValid() &&
+                    trigger <= loopInfo.startPosition &&
+                    ProgramJumpLoop::snapToLoopEdge(target.value(),
+                            loopInfo.startPosition.value(),
+                            loopInfo.endPosition.value()) >=
+                            loopInfo.endPosition.value()) {
+                setLoopingEnabled(false);
+            }
+        }
     }
+}
+
+void LoopingControl::setProgramSeek(mixxx::audio::FramePos landing,
+        mixxx::audio::FramePos target) {
+    m_programSeekLanding = landing;
+    m_programSeekTarget = target;
 }
 
 mixxx::audio::FramePos LoopingControl::getTrackFrame() const {
@@ -1315,6 +1355,19 @@ void LoopingControl::slotLoopEndPos(double positionSamples) {
 
 // This is called from the engine thread
 void LoopingControl::notifySeek(mixxx::audio::FramePos newPosition) {
+    if (m_programSeekLanding.isValid()) {
+        if (newPosition == m_programSeekLanding && m_programSeekTarget.isValid()) {
+            const LoopInfo loopInfo = m_loopInfo.getValue();
+            newPosition = !loopInfo.startPosition.isValid() || !loopInfo.endPosition.isValid()
+                    ? m_programSeekTarget
+                    : mixxx::audio::FramePos(ProgramJumpLoop::snapToLoopEdge(
+                              m_programSeekTarget.value(),
+                              loopInfo.startPosition.value(),
+                              loopInfo.endPosition.value()));
+        }
+        m_programSeekLanding = mixxx::audio::kInvalidFramePos;
+    }
+
     // Leave loop alone if we're in slip mode and if it was turned on
     // by something that was not a rolling beatloop.
     if (m_pSlipEnabled->toBool() && !m_bLoopRollActive) {

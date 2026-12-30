@@ -99,7 +99,7 @@ class PhraseProgramSteps : public QObject {
     QList<int> targetNumbers(const Phrase* pPhrase);
 
     /// Whether the first step is waiting for its trigger. False without
-    /// steps, and while a loop is active on its trigger deck: nothing fires
+    /// steps, and while its trigger deck is held by a loop: nothing fires
     /// then.
     bool isFirstArmed();
 

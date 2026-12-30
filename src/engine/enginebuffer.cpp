@@ -807,6 +807,25 @@ bool EngineBuffer::takeProgramJumpTaken() {
     return m_pLoopingControl->takeProgramJumpTaken();
 }
 
+void EngineBuffer::setProgramSeek(mixxx::audio::FramePos landing,
+        mixxx::audio::FramePos target) {
+    m_pLoopingControl->setProgramSeek(landing, target);
+}
+
+bool EngineBuffer::getActiveLoop(mixxx::audio::FramePos* pStart,
+        mixxx::audio::FramePos* pEnd) const {
+    if (!m_pLoopingControl->isLoopingEnabled()) {
+        return false;
+    }
+    const LoopingControl::LoopInfo loopInfo = m_pLoopingControl->getLoopInfo();
+    if (!loopInfo.startPosition.isValid() || !loopInfo.endPosition.isValid()) {
+        return false;
+    }
+    *pStart = loopInfo.startPosition;
+    *pEnd = loopInfo.endPosition;
+    return true;
+}
+
 int EngineBuffer::cacheMissTotal() const {
     return m_pReadAheadManager->cacheMissTotal();
 }

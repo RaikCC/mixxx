@@ -41,8 +41,8 @@ class LoopingControl : public EngineControl {
     // A single programmed jump (fork feature, see engine/phraseprogram.h):
     // when playing forward reaches `trigger`, reading goes on at `target` -
     // by the same means as the wrap-around of a loop, so just as seamless,
-    // but only once. Loops come first: while a loop is enabled the jump is
-    // not offered. Engine thread, between two callbacks.
+    // but only once. A loop the deck is in comes first, see
+    // engine/programjumploop.h. Engine thread, between two callbacks.
     void setProgramJump(mixxx::audio::FramePos trigger, mixxx::audio::FramePos target);
     void clearProgramJump();
     // True once after the jump has been taken.
@@ -51,6 +51,10 @@ class LoopingControl : public EngineControl {
     // nextTrigger() handed out.
     void notifyTriggerReached(mixxx::audio::FramePos trigger,
             mixxx::audio::FramePos target);
+    // The next seek, to `landing`, is a programmed jump to `target`, which is
+    // a moment away from there. What becomes of an active loop depends on the
+    // target. Engine thread.
+    void setProgramSeek(mixxx::audio::FramePos landing, mixxx::audio::FramePos target);
 
     // hintReader will add to hintList hints both the loop in and loop out
     // sample, if set.
@@ -266,7 +270,12 @@ class LoopingControl : public EngineControl {
 
     mixxx::audio::FramePos m_programJumpTrigger;
     mixxx::audio::FramePos m_programJumpTarget;
+    // What nextTrigger() has handed out for the programmed jump: its trigger,
+    // or invalid if it was not the jump that comes next.
+    mixxx::audio::FramePos m_programJumpOffered;
     bool m_bProgramJumpTaken{false};
+    mixxx::audio::FramePos m_programSeekLanding;
+    mixxx::audio::FramePos m_programSeekTarget;
 
     bool m_bLoopingEnabled;
     bool m_bLoopRollActive;

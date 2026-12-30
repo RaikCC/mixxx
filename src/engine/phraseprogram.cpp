@@ -121,6 +121,7 @@ void PhraseProgram::resetForTest() {
     m_armedId = 0;
     m_armedDeck = -1;
     m_targetsDirty = true;
+    m_heldByLoop.store(false);
 }
 
 void PhraseProgram::removeStepAt(int index, EventType reason) {
@@ -289,6 +290,7 @@ void PhraseProgram::process(double bufferSeconds, double engineSampleRate) {
     if (m_stepCount == 0 || bufferSeconds <= 0.0 || engineSampleRate <= 0.0) {
         disarm();
         m_previousValid = false;
+        m_heldByLoop.store(false);
         return;
     }
 
@@ -317,10 +319,19 @@ void PhraseProgram::process(double bufferSeconds, double engineSampleRate) {
     m_previousSeekSerial = transport.seekSerial;
     m_previousValid = transport.valid;
 
-    // Playing forward, nothing else: no scratching, no loop. And not put in
-    // front of the end by a jump, nor with an end the step before has used.
+    // If the deck has got into the loop during the last buffer it may have
+    // played over an end in front of the loop just before.
+    const bool heldByLoop = transport.valid &&
+            transport.isHeldByLoop(previousValid
+                            ? std::min(previousPosition, transport.position)
+                            : transport.position,
+                    step.triggerEnd);
+    m_heldByLoop.store(heldByLoop);
+
+    // Playing forward, nothing else: no scratching, not in a loop. And not put
+    // in front of the end by a jump, nor with an end the step before has used.
     if (!transport.valid || !transport.playing || transport.scratching ||
-            transport.reverse || transport.loopEnabled ||
+            transport.reverse || heldByLoop ||
             transport.isInQuietZone(step.triggerEnd)) {
         disarm();
         return;
@@ -368,7 +379,8 @@ void PhraseProgram::process(double bufferSeconds, double engineSampleRate) {
         if (framesPerSecond <= 0.0) {
             return;
         }
-        pTarget->programJump(step.targetStart - secondsUntilEnd * framesPerSecond);
+        pTarget->programJump(step.targetStart - secondsUntilEnd * framesPerSecond,
+                step.targetStart);
         finishFirstStep(engineSampleRate);
         return;
     }
@@ -396,7 +408,8 @@ void PhraseProgram::process(double bufferSeconds, double engineSampleRate) {
         // with leads into the target.
         if (secondsUntilEnd < bufferSeconds) {
             pTarget->programJump(
-                    step.targetStart - secondsUntilEnd * target.framesPerSecond);
+                    step.targetStart - secondsUntilEnd * target.framesPerSecond,
+                    step.targetStart);
             finishFirstStep(engineSampleRate);
         }
         return;

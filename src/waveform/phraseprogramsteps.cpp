@@ -256,6 +256,5 @@ bool PhraseProgramSteps::isFirstArmed() {
     if (m_steps.isEmpty()) {
         return false;
     }
-    return ControlObject::get(ConfigKey(m_steps.first().triggerGroup,
-                   QStringLiteral("loop_enabled"))) <= 0.0;
+    return !PhraseProgram::instance().isHeldByLoop();
 }

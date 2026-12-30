@@ -26,8 +26,9 @@ class PhraseControl;
 ///  - Only playing forward does, also with the tempo bent on the jog wheel.
 ///    Scratching, dragging with the mouse, reverse play and jumps across the
 ///    end do not.
-///  - While a loop is active on the trigger deck nothing fires, wherever the
-///    loop lies.
+///  - While the trigger deck plays in a loop nothing fires, also if the end
+///    lies inside the loop. An active loop that is still ahead of the deck, or
+///    lies behind it, changes nothing (engine/programjumploop.h).
 ///  - A deck that was put shortly in front of the end by a jump has not played
 ///    the phrase: the step does not fire then. This is what happens when a
 ///    deck jumps to the start of the phrase that follows the trigger phrase.
@@ -52,6 +53,9 @@ class PhraseControl;
 ///  - Left over: a target deck that is playing in a loop is moved by an
 ///    ordinary exact seek shortly before the moment, and so is any target
 ///    deck if the end was passed before it could be seen coming.
+/// An active loop on the target deck stays on if the target lies in front of
+/// the loop or in it, and is switched off if the deck jumps out of it or over
+/// it, as with a hotcue.
 /// The targets of the next steps are kept in the read cache of their decks
 /// (PhraseControl::programSetTargets()), as hotcues are. Without that a jump
 /// is followed by a moment of silence until the audio has been read.
@@ -112,6 +116,12 @@ class PhraseProgram {
     /// that refer to this deck are meaningless now.
     void notifyTrackChanged(int deck);
 
+    /// Whether a loop keeps the first step from firing at the moment, as of
+    /// the last audio callback.
+    bool isHeldByLoop() const {
+        return m_heldByLoop.load();
+    }
+
     // --- engine thread ---
 
     /// Once per audio callback, before the decks are processed.
@@ -153,6 +163,7 @@ class PhraseProgram {
 
     std::array<std::atomic<PhraseControl*>, kMaxDecks> m_decks;
     std::array<std::atomic<bool>, kMaxDecks> m_trackChanged;
+    std::atomic<bool> m_heldByLoop{false};
 
     // Engine thread only from here on.
     std::array<Step, kMaxSteps> m_steps;
