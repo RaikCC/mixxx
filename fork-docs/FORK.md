@@ -813,7 +813,7 @@ Phrase hat ihren eigenen Anfang und ihre eigene Länge, es gibt kein Raster.
     gleicher Schritt. Die beiden Phrasen des Schritts, der als nächster
     feuert, **pulsieren in ihrer Füllfarbe** — der glühende Rand bleibt der
     Hervorhebung zusammenfallender Phrasen vorbehalten. Kann gerade nichts
-    feuern (Loop auf dem Auslöser-Deck), pulsiert nichts. Wimpel und
+    feuern (ein Loop hält das Auslöser-Deck), pulsiert nichts. Wimpel und
     Pulsieren gibt es nur im Streifen, nicht in den Waveforms (Raiks
     Entscheidung).
   - **Löschen:** Shift + Rechtsklick auf einen Block löscht **einen** Schritt: zuerst
@@ -829,8 +829,19 @@ Phrase hat ihren eigenen Anfang und ihre eigene Länge, es gibt kein Raster.
       Scratchen, Ziehen mit der Maus, Rückwärtslauf und Sprünge über das Ende
       hinweg lösen nicht aus — und löschen nichts (bei djay löscht ein
       Sprung alles Anstehende).
-    - **Solange auf dem Auslöser-Deck ein Loop aktiv ist, feuert nichts**, egal
-      wo der Loop liegt, auch wenn er über die Phrasengrenze reicht.
+    - **Solange das Auslöser-Deck in einem aktiven Loop läuft, feuert nichts**,
+      auch wenn der Loop über die Phrasengrenze reicht (Raik, 2026-12-10). Ein
+      aktiver Loop, der noch vor dem Deck oder schon hinter ihm liegt, stört
+      seit 2026-12-30 nicht mehr (vorher sperrte jeder aktive Loop alles).
+      Beginnt der Loop genau am Phrasenende, springt das Deck, bevor der Loop
+      es hat. Regeln in `engine/programjumploop.h`, entschieden wird in
+      `LoopingControl::nextTrigger()`, also dort, wo gelesen wird.
+    - **Was aus dem Loop wird, entscheidet das Ziel, wie bei einem Hotcue**
+      (`LoopingControl::notifySeek()`): Ziel vor oder im Loop → er bleibt an
+      und fängt das Deck; Ziel dahinter, auch genau am Loop-Ende → Mixxx
+      schaltet ihn aus. Ein Deck hinter einem gerade eingeschalteten Loop holt
+      Mixxx dagegen an den Loop-Anfang zurück, das betrifft das Einschalten,
+      nicht den Sprung.
     - **Ein Deck, das ein Sprung kurz vor das Ende gesetzt hat, hat die
       Phrase nicht gespielt.** Das ist Raiks Sonderfall: Ein Sprung auf den
       Anfang einer Phrase landet (mit dem Vorlauf unten oder der
@@ -863,18 +874,22 @@ Phrase hat ihren eigenen Anfang und ihre eigene Länge, es gibt kein Raster.
       läuft durch, nichts wird zurückgesetzt. Auf dem Auslöser-Deck ist die
       Sprungstelle das Phrasenende, auf einem anderen Deck die Stelle, an der
       dieses Deck dann sein wird (ab 2 s vorher mit jedem Puffer neu
-      berechnet, bis der Sprung genommen ist). Ein aktiver Loop hat Vorrang;
-      `nextTrigger()` bietet den Sprung dann nicht an.
+      berechnet, bis der Sprung genommen ist). Ein Loop, in dem das Deck
+      läuft, hat Vorrang; `nextTrigger()` bietet den Sprung dann nicht an.
     - **Ziel-Deck steht:** Es wird ein bis zwei Puffer früher gestartet, ein
       Stück vor dem Ziel, und bleibt **bis zum Ziel stumm**
       (`EngineBuffer::seekExactAndPlayMutedUntil()`, 3 ms Blende direkt davor
       gegen Knackser). Die Einblendung, die Mixxx jedem startenden Deck
       mitgibt (`EnginePregain`), und das Anlaufen des Stretchers fallen in die
       Stille; der Ziel-Anfang kommt mit vollem Pegel.
-    - **Rest:** Spielt das Ziel-Deck in einem Loop, gibt es einen gewöhnlichen
-      exakten Seek im letzten Puffer. Dasselbe, wenn ein Ende erst im
-      Nachhinein bemerkt wird; das Ziel-Deck landet dann entsprechend hinter
-      dem Anfang.
+    - **Rest:** Ist auf dem spielenden Ziel-Deck ein Loop aktiv, gibt es einen
+      gewöhnlichen exakten Seek im letzten Puffer. Dasselbe, wenn ein Ende erst
+      im Nachhinein bemerkt wird; das Ziel-Deck landet dann entsprechend hinter
+      dem Anfang. Ein Sprung von einem anderen Deck holt das Ziel-Deck also
+      auch aus einem Loop heraus (so gewollt, Raik, 2026-12-30). Weil es einen Moment vor dem Ziel landet,
+      sagt `setProgramSeek()` dem `LoopingControl`, um welches Ziel es geht:
+      Sonst bliebe der Loop an, wenn das Ziel genau an seinem Ende liegt (das
+      Deck sprang dann zurück), und ginge aus, wenn es sein Anfang ist.
   - **Die Ziele müssen im Lese-Cache liegen** (`PhraseControl::hintReader()`,
     gesetzt über `programSetTargets()`, die nächsten vier Ziele je Deck, von
     0,19 s davor bis 0,37 s dahinter). Mixxx liest Audio in einem eigenen
