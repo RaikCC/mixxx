@@ -64,6 +64,7 @@ class WMainMenuBar : public QMenuBar {
     void loadTrackToDeck(int deck);
     void reloadSkin();
     void rescanLibrary();
+    void syncCompanion();
 #ifdef __ENGINEPRIME__
     void exportLibrary();
 #endif

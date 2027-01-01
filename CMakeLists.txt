@@ -1138,6 +1138,7 @@ add_library(
   src/audio/signalinfo.cpp
   src/audio/streaminfo.cpp
   src/audio/types.cpp
+  src/companion/companionsync.cpp
   src/control/control.cpp
   src/control/controlaudiotaperpot.cpp
   src/control/controlbehavior.cpp
@@ -2838,6 +2839,7 @@ if(BUILD_TESTING)
     src/test/phrase_test.cpp
     src/test/phrasetimelinemarkers_test.cpp
     src/test/beatfollow_test.cpp
+    src/test/companionsync_test.cpp
     src/test/loopfrontcut_test.cpp
     src/test/phrasecontrol_test.cpp
     src/test/phraseprogram_test.cpp

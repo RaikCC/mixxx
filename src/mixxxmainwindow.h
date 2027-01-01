@@ -4,6 +4,7 @@
 #include <QString>
 #include <memory>
 
+#include "companion/companionsync.h"
 #include "preferences/constants.h"
 #include "soundio/sounddevicestatus.h"
 #include "track/track_decl.h"
@@ -66,6 +67,8 @@ class MixxxMainWindow : public QMainWindow {
     void slotHelpAbout();
     /// show popup with library scan results
     void slotLibraryScanSummaryDlg(const LibraryScanResultSummary& result);
+    void slotSyncCompanion();
+    void slotCompanionSyncFinished(const mixxx::CompanionSync::Result& result);
     /// show keywheel
     void slotShowKeywheel(bool toggle);
     /// toggle full screen mode
@@ -105,6 +108,9 @@ class MixxxMainWindow : public QMainWindow {
     void closeEvent(QCloseEvent *event) override;
 
   private:
+    /// Tells the user how the sync went, if there is something to say or if
+    /// it has been requested by the user.
+    void showCompanionSyncResult(const mixxx::CompanionSync::Result& result, bool requested);
     void initializeWindow();
     void checkDirectRendering();
 

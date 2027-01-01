@@ -515,6 +515,14 @@ void CoreServices::initialize(QApplication* pApp) {
 
     FontUtils::initializeFonts(resourcePath); // takes a long time
 
+    // The library can be changed from outside only as long as the database is
+    // not open.
+    m_pCompanionSync = std::make_shared<CompanionSync>(pConfig);
+    if (m_pCompanionSync->isEnabled()) {
+        emit initializationProgressUpdate(5, tr("library sync"));
+        m_companionSyncStartResult = m_pCompanionSync->run();
+    }
+
     emit initializationProgressUpdate(10, tr("database"));
     m_pDbConnectionPool = MixxxDb(pConfig).connectionPool();
     if (!m_pDbConnectionPool) {
@@ -617,6 +625,8 @@ void CoreServices::initialize(QApplication* pApp) {
             this,
             pConfig,
             m_pDbConnectionPool);
+    // Before anything shows or loads the tracks
+    m_pCompanionSync->applyBeatgrids(m_pTrackCollectionManager.get());
 
     m_pLibrary = std::make_shared<Library>(
             this,
@@ -995,6 +1005,10 @@ void CoreServices::finalize() {
     qDebug() << t.elapsed(false).debugMillisWithUnit() << "closing database connection(s)";
     m_pDbConnectionPool->destroyThreadLocalConnection();
     m_pDbConnectionPool.reset(); // should drop the last reference
+
+    // Everything has been saved and the database is closed.
+    m_pCompanionSync->startDetached();
+    m_pCompanionSync.reset();
 
     m_pTouchShift.reset();
 

@@ -1,5 +1,6 @@
 #include "mixxxmainwindow.h"
 
+#include <QTimer>
 #include <QCheckBox>
 #include <QCloseEvent>
 #include <QDebug>
@@ -456,6 +457,8 @@ void MixxxMainWindow::initialize() {
             &PlayerInfo::currentPlayingTrackChanged,
             this,
             &MixxxMainWindow::slotUpdateWindowTitle);
+
+    showCompanionSyncResult(m_pCoreServices->getCompanionSyncStartResult(), false);
 
     // Start Auto DJ if the cmdline arg is passed.
     if (CmdlineArgs::Instance().getStartAutoDJ()) {
@@ -956,6 +959,12 @@ void MixxxMainWindow::connectMenuBar() {
         m_pMenuBar->onNumberOfDecksChanged(pPlayerManager->numberOfDecks());
     }
 
+    connect(m_pMenuBar,
+            &WMainMenuBar::syncCompanion,
+            this,
+            &MixxxMainWindow::slotSyncCompanion,
+            Qt::UniqueConnection);
+
     if (m_pCoreServices->getTrackCollectionManager()) {
         connect(m_pMenuBar,
                 &WMainMenuBar::rescanLibrary,
@@ -1280,6 +1289,56 @@ void MixxxMainWindow::slotLibraryScanSummaryDlg(const LibraryScanResultSummary& 
     pMsg->setWindowTitle(tr("Library scan finished"));
     pMsg->setText(summary);
     pMsg->show();
+}
+
+void MixxxMainWindow::showCompanionSyncResult(
+        const mixxx::CompanionSync::Result& result, bool requested) {
+    using Status = mixxx::CompanionSync::Status;
+    QString text = result.message;
+    if (requested && result.status == Status::Ok) {
+        text = text.isEmpty() ? result.summary
+                              : result.summary + QStringLiteral("\n\n") + text;
+    }
+    if (text.isEmpty()) {
+        return;
+    }
+    // Not modal: whatever it says, it must not keep anybody from playing.
+    auto* pMsg = new QMessageBox(
+            result.status == Status::Failed ? QMessageBox::Warning : QMessageBox::Information,
+            tr("Library sync"),
+            text,
+            QMessageBox::Ok,
+            this);
+    pMsg->setTextFormat(Qt::PlainText);
+    pMsg->setAttribute(Qt::WA_DeleteOnClose);
+    pMsg->setModal(false);
+    if (result.status == Status::Offline || (requested && result.message.isEmpty())) {
+        // Nothing that has to be read
+        QTimer::singleShot(std::chrono::seconds(15), pMsg, &QMessageBox::close);
+    }
+    pMsg->show();
+}
+
+void MixxxMainWindow::slotSyncCompanion() {
+    const auto pSync = m_pCoreServices->getCompanionSync();
+    connect(pSync.get(),
+            &mixxx::CompanionSync::finished,
+            this,
+            &MixxxMainWindow::slotCompanionSyncFinished,
+            Qt::UniqueConnection);
+    // Tracks on a deck are saved when they are unloaded. The user expects
+    // what has been done so far to be sent.
+    const auto tracks = PlayerInfo::instance().getLoadedTracks();
+    for (const auto& pTrack : tracks) {
+        if (pTrack) {
+            m_pCoreServices->getTrackCollectionManager()->saveTrack(pTrack);
+        }
+    }
+    pSync->start();
+}
+
+void MixxxMainWindow::slotCompanionSyncFinished(const mixxx::CompanionSync::Result& result) {
+    showCompanionSyncResult(result, true);
 }
 
 void MixxxMainWindow::slotShowKeywheel(bool toggle) {

@@ -1358,6 +1358,46 @@ die mit dem laufenden verbunden sind.
 `mixxxdb.cpp`, `schema.xml`, LateNight `row_5_transportLoopJump.xml` und
 Stylesheets.
 
+### Library: Abgleich mit dem gemeinsamen Stand (2027-01-01)
+
+Branch `feat/companion-sync`. Hält die Bibliothek mit dem Stand auf Raiks Server
+gleich, damit Tracks auch in der Companion App und in weiteren Mixxx-Instanzen
+vorbereitet werden können. Die Arbeit macht ein Programm außerhalb von Mixxx
+(Repo `RaikCC/mixxx-companion`, `g9/abgleich.py`); Mixxx ruft es nur auf.
+
+**Einschalten** (sonst ist nichts davon aktiv, auch kein Menüpunkt), in `mixxx.cfg`:
+
+    [Companion]
+    SyncCommand /home/…/mixxx-companion/g9/abgleich.py
+
+Mixxx hängt immer `--mixxx-db <settingsPath>/mixxxdb.sqlite` an. Das Programm
+lehnt eine Datenbank ab, für die es nicht eingestellt ist: Ein Dev-Build mit
+eigenem Settings-Verzeichnis kann die echte nicht verwechseln.
+
+| Wann | Was |
+|---|---|
+| Start, **vor** dem Öffnen der Datenbank (`CoreServices::initialize`) | `run()`: wartet; holt und schickt. Ohne Server nach 3 s weiter, hängt das Programm, nach 30 s |
+| direkt nach dem `TrackCollectionManager` | `applyBeatgrids()` |
+| Menü Bibliothek → „Sync Now" | `start()`: speichert die geladenen Tracks und schickt; Fremdes kommt erst beim nächsten Start, weil die Datenbank offen ist |
+| Ende, **nach** dem Schließen der Datenbank (`finalize`) | `startDetached()`: ohne zu warten |
+
+Sonst passiert nie etwas von selbst, also auch nichts während eines Sets.
+
+**Raster sind die Ausnahme.** Hotcues, Loops und Notes müssen einem verschobenen
+Raster folgen, und das kann nur Mixxx (`BeatFollow`). Das Programm schreibt
+solche Raster deshalb nicht selbst, sondern als Auftrag in
+`<settingsPath>/abgleich-raster.json`. `applyBeatgrids()` setzt Raster, Phrasen
+und Downbeat als ein Paket und trägt `erledigt` erst ein, wenn das neue Raster
+in der Datenbank steht. Die BPM-Sperre schützt hier nicht, sie gehört zum Paket.
+
+Die letzte Zeile der Ausgabe ist JSON: `status` (`ok`/`offline`/`fehler`),
+`meldung` (wird beim Start gezeigt, falls nicht leer) und `bericht` (nur nach
+„Sync Now"). Das Fenster ist nicht modal; „offline" schließt sich nach 15 s.
+
+Dateien: `src/companion/companionsync.{h,cpp}`, Aufrufe in `src/coreservices.{h,cpp}`,
+Fenster in `src/mixxxmainwindow.{h,cpp}`, Menüpunkt in `src/widget/wmainmenubar.{h,cpp}`.
+Test: `companionsync_test.cpp`.
+
 ### Dev-only (nicht feature-relevant)
 
 - **WSL-Guard** in `CMakeLists.txt` (~Z. 212): Upstreams `FATAL_ERROR` bei

@@ -186,6 +186,18 @@ void WMainMenuBar::initialize() {
     connect(this, &WMainMenuBar::internalLibraryScanActive, pLibraryRescan, &QAction::setDisabled);
     pLibraryMenu->addAction(pLibraryRescan);
 
+    if (!m_pConfig->getValueString(ConfigKey("[Companion]", "SyncCommand")).isEmpty()) {
+        QString syncTitle = tr("&Sync Now");
+        QString syncText = tr(
+                "Sends your changes to the server now instead of when Mixxx exits. "
+                "Changes made elsewhere are added the next time Mixxx starts.");
+        auto* pLibrarySync = new QAction(syncTitle, this);
+        pLibrarySync->setStatusTip(syncText);
+        pLibrarySync->setWhatsThis(buildWhatsThis(syncTitle, syncText));
+        connect(pLibrarySync, &QAction::triggered, this, &WMainMenuBar::syncCompanion);
+        pLibraryMenu->addAction(pLibrarySync);
+    }
+
 #ifdef __ENGINEPRIME__
     //: "Engine DJ" must not be translated
     QString exportTitle = tr("E&xport Library to Engine DJ");

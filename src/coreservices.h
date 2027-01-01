@@ -2,6 +2,7 @@
 
 #include <memory>
 
+#include "companion/companionsync.h"
 #include "preferences/settingsmanager.h"
 #include "util/timer.h"
 
@@ -90,6 +91,15 @@ class CoreServices : public QObject {
         return m_pTrackCollectionManager;
     }
 
+    std::shared_ptr<CompanionSync> getCompanionSync() const {
+        return m_pCompanionSync;
+    }
+
+    /// How the sync went when Mixxx was started
+    const CompanionSync::Result& getCompanionSyncStartResult() const {
+        return m_companionSyncStartResult;
+    }
+
     std::shared_ptr<SettingsManager> getSettingsManager() const {
         return m_pSettingsManager;
     }
@@ -139,6 +149,8 @@ class CoreServices : public QObject {
     std::shared_ptr<VinylControlManager> m_pVCManager;
 
     std::shared_ptr<DbConnectionPool> m_pDbConnectionPool;
+    std::shared_ptr<CompanionSync> m_pCompanionSync;
+    CompanionSync::Result m_companionSyncStartResult;
     std::shared_ptr<TrackCollectionManager> m_pTrackCollectionManager;
     std::shared_ptr<Library> m_pLibrary;
 
